@@ -1,5 +1,6 @@
-# Logs y compilados
+# Logs, datos locales y compilados
 backend/target/
+backend/data/
 backend/*.log
 
 # Frontend

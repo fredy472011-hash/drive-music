@@ -6,5 +6,8 @@ import java.util.Map;
 public record EstadoRecomendacion(
         Track actual,
         List<Track> cola,
-        Map<Categoria, Integer> afinidad
+        List<Track> favoritos,
+        Map<Categoria, Integer> afinidad,
+        int totalCatalogo,
+        boolean usaYoutubeApi
 ) {}

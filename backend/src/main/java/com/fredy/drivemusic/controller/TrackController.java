@@ -2,12 +2,14 @@ package com.fredy.drivemusic.controller;
 
 import com.fredy.drivemusic.model.AgregarTrackRequest;
 import com.fredy.drivemusic.model.Categoria;
+import com.fredy.drivemusic.model.DescubrirResponse;
 import com.fredy.drivemusic.model.EstadoRecomendacion;
 import com.fredy.drivemusic.model.Track;
 import com.fredy.drivemusic.model.VotoRequest;
 import com.fredy.drivemusic.service.CatalogoService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,28 +32,53 @@ public class TrackController {
     }
 
     @GetMapping
-    public List<Track> listar(@RequestParam(required = false) Categoria categoria) {
-        return catalogoService.listar(categoria);
+    public List<Track> listar(
+            Authentication authentication,
+            @RequestParam(required = false) Categoria categoria) {
+        return catalogoService.listar(AuthController.resolverUsuarioId(authentication), categoria);
     }
 
     @GetMapping("/estado")
     public EstadoRecomendacion estado(
+            Authentication authentication,
             @RequestParam(required = false) Categoria categoria,
             @RequestParam(required = false) String actualId) {
-        return catalogoService.obtenerEstado(categoria, actualId);
+        return catalogoService.obtenerEstado(
+                AuthController.resolverUsuarioId(authentication),
+                categoria,
+                actualId
+        );
     }
 
     @PostMapping("/{id}/voto")
     public EstadoRecomendacion votar(
+            Authentication authentication,
             @PathVariable String id,
             @RequestParam(required = false) Categoria categoria,
             @Valid @RequestBody VotoRequest voto) {
-        return catalogoService.registrarVoto(id, voto.tipo(), categoria);
+        return catalogoService.registrarVoto(
+                AuthController.resolverUsuarioId(authentication),
+                id,
+                voto.tipo(),
+                categoria
+        );
     }
 
     @PostMapping
     public ResponseEntity<Track> agregar(@Valid @RequestBody AgregarTrackRequest request) {
         Track creado = catalogoService.agregarDesdeUrl(request);
         return ResponseEntity.created(URI.create("/api/tracks/" + creado.id())).body(creado);
+    }
+
+    @PostMapping("/descubrir")
+    public DescubrirResponse descubrir(
+            Authentication authentication,
+            @RequestParam(required = false) Categoria categoria,
+            @RequestParam(required = false) String consulta) {
+        return catalogoService.descubrirNuevos(
+                AuthController.resolverUsuarioId(authentication),
+                categoria,
+                consulta
+        );
     }
 }
