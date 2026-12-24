@@ -1,0 +1,57 @@
+package com.fredy.drivemusic.controller;
+
+import com.fredy.drivemusic.model.AgregarTrackRequest;
+import com.fredy.drivemusic.model.Categoria;
+import com.fredy.drivemusic.model.EstadoRecomendacion;
+import com.fredy.drivemusic.model.Track;
+import com.fredy.drivemusic.model.VotoRequest;
+import com.fredy.drivemusic.service.CatalogoService;
+import jakarta.validation.Valid;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/tracks")
+public class TrackController {
+
+    private final CatalogoService catalogoService;
+
+    public TrackController(CatalogoService catalogoService) {
+        this.catalogoService = catalogoService;
+    }
+
+    @GetMapping
+    public List<Track> listar(@RequestParam(required = false) Categoria categoria) {
+        return catalogoService.listar(categoria);
+    }
+
+    @GetMapping("/estado")
+    public EstadoRecomendacion estado(
+            @RequestParam(required = false) Categoria categoria,
+            @RequestParam(required = false) String actualId) {
+        return catalogoService.obtenerEstado(categoria, actualId);
+    }
+
+    @PostMapping("/{id}/voto")
+    public EstadoRecomendacion votar(
+            @PathVariable String id,
+            @RequestParam(required = false) Categoria categoria,
+            @Valid @RequestBody VotoRequest voto) {
+        return catalogoService.registrarVoto(id, voto.tipo(), categoria);
+    }
+
+    @PostMapping
+    public ResponseEntity<Track> agregar(@Valid @RequestBody AgregarTrackRequest request) {
+        Track creado = catalogoService.agregarDesdeUrl(request);
+        return ResponseEntity.created(URI.create("/api/tracks/" + creado.id())).body(creado);
+    }
+}
