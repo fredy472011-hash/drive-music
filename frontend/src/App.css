@@ -1300,12 +1300,9 @@ select {
     flex: 1 1 200px;
   }
 
-  .search-bar .btn-search {
-    flex: 1;
-  }
-
   .search-bar .btn-spotify {
-    flex: 1.5;
+    width: 100%;
+    flex: 1 1 100%;
   }
 
   .hero-video-section {

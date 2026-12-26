@@ -112,6 +112,11 @@ public class CatalogoService {
         } catch (Exception ignored) {
             // Ignorar si el constraint no existe
         }
+        try {
+            jdbcTemplate.execute("UPDATE tracks SET categoria = 'POP' WHERE LOWER(artista) LIKE '%michael jackson%' AND categoria = 'DRIFT_PHONK'");
+        } catch (Exception ignored) {
+            // Ignorar si la tabla aún no existe
+        }
     }
 
     @Transactional(readOnly = true)

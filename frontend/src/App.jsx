@@ -55,12 +55,14 @@ export default function App() {
   const [historialIds, setHistorialIds] = useState([]);
   const [progreso, setProgreso] = useState({ current: 0, duration: 0 });
   const [consulta, setConsulta] = useState('');
+  const [buscadorEnfocado, setBuscadorEnfocado] = useState(false);
   const [busquedaActiva, setBusquedaActiva] = useState(null);
   const [aviso, setAviso] = useState('');
   const [error, setError] = useState('');
 
   const playerRef = useRef(null);
   const heroSectionRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   const cargarInicial = useCallback(async () => {
     setCargando(true);
@@ -318,6 +320,7 @@ export default function App() {
 
   const actual = estado.actual;
   const esActualFav = actual ? favoritosIds.has(actual.id) : false;
+  const mostrarBotonBuscar = buscadorEnfocado || consulta.trim().length > 0;
 
   const listaVisible = useMemo(() => {
     if (vista === 'favoritos') {
@@ -450,10 +453,13 @@ export default function App() {
           <header className="topbar">
             <form className="search-bar" onSubmit={manejarBuscar}>
               <input
+                ref={searchInputRef}
                 type="search"
                 className="search-input"
                 placeholder="Buscar artista o canción (ej. Michael Jackson, Starboy)..."
                 value={consulta}
+                onFocus={() => setBuscadorEnfocado(true)}
+                onBlur={() => setBuscadorEnfocado(false)}
                 onChange={(e) => setConsulta(e.target.value)}
               />
               {consulta ? (
@@ -461,26 +467,37 @@ export default function App() {
                   type="button"
                   className="btn-clear-input"
                   aria-label="Limpiar búsqueda"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     setConsulta('');
                     setBusquedaActiva(null);
                     setAviso('');
+                    setBuscadorEnfocado(false);
+                    searchInputRef.current?.blur();
                   }}
                 >
                   ✕
                 </button>
               ) : null}
-              <button type="submit" className="btn-search" disabled={descubriendo}>
-                Buscar
-              </button>
-              <button
-                type="button"
-                className="btn-spotify"
-                disabled={descubriendo}
-                onClick={manejarDescubrir}
-              >
-                {descubriendo ? 'Cargando...' : 'Descubrir para vos'}
-              </button>
+              {mostrarBotonBuscar ? (
+                <button
+                  type="submit"
+                  className="btn-spotify"
+                  disabled={descubriendo}
+                  onMouseDown={(e) => e.preventDefault()}
+                >
+                  {descubriendo ? 'Buscando...' : 'Buscar'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-spotify"
+                  disabled={descubriendo}
+                  onClick={manejarDescubrir}
+                >
+                  {descubriendo ? 'Cargando...' : 'Descubrir para vos'}
+                </button>
+              )}
             </form>
 
             <div className="topbar-right">
@@ -664,6 +681,7 @@ export default function App() {
                       setBusquedaActiva(null);
                       setConsulta('');
                       setAviso('');
+                      setBuscadorEnfocado(false);
                     }}
                   >
                     ← Volver a recomendaciones
