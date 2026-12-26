@@ -90,7 +90,7 @@ public class YouTubeDiscoveryService {
                     ? artistasFavoritos.get(0)
                     : "Kordhell";
 
-            List<String> relacionados = buscarArtistasSimilaresDeezer(artistaBase);
+            List<String> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezer(artistaBase));
             if (!relacionados.isEmpty()) {
                 Collections.shuffle(relacionados);
                 for (int i = 0; i < Math.min(2, relacionados.size()); i++) {

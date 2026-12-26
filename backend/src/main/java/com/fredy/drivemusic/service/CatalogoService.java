@@ -184,8 +184,10 @@ public class CatalogoService {
 
         int agregados = 0;
         String primerNuevoId = null;
+        Set<String> vistosEnLote = new HashSet<>();
         for (TrackEntity candidato : resultado.candidatos()) {
-            if (!trackRepository.existsByYoutubeId(candidato.getYoutubeId())) {
+            if (vistosEnLote.add(candidato.getYoutubeId())
+                    && !trackRepository.existsByYoutubeId(candidato.getYoutubeId())) {
                 TrackEntity guardado = trackRepository.save(candidato);
                 if (primerNuevoId == null) {
                     primerNuevoId = guardado.getId();
