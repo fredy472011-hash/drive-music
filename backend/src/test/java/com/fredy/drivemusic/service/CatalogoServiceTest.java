@@ -1,8 +1,10 @@
 package com.fredy.drivemusic.service;
 
+import com.fredy.drivemusic.entity.TrackEntity;
 import com.fredy.drivemusic.model.Categoria;
 import com.fredy.drivemusic.model.EstadoRecomendacion;
 import com.fredy.drivemusic.model.VotoRequest.TipoVoto;
+import com.fredy.drivemusic.repository.TrackRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -25,6 +27,9 @@ class CatalogoServiceTest {
 
     @Autowired
     private CatalogoService service;
+
+    @Autowired
+    private TrackRepository trackRepository;
 
     @Test
     void likeSubeAfinidadDeSubgeneroYMantieneCancionActual() {
@@ -62,5 +67,30 @@ class CatalogoServiceTest {
         assertEquals("ao4RCon11eY", CatalogoService.extraerYoutubeId("https://youtu.be/ao4RCon11eY?si=abc"));
         assertEquals("317RHaFF7Xk", CatalogoService.extraerYoutubeId("317RHaFF7Xk"));
         assertThrows(IllegalArgumentException.class, () -> CatalogoService.extraerYoutubeId("https://google.com"));
+    }
+
+    @Test
+    void permiteGuardarYVotarCategoriaMixUrbano() {
+        TrackEntity track = trackRepository.save(new TrackEntity(
+                "urb-test-1",
+                "dQw4w9WgXcQ",
+                "Track Urbano Test",
+                "Akon",
+                "AkonVEVO",
+                Categoria.MIX_URBANO,
+                "Test Urbano",
+                10,
+                "USUARIO"
+        ));
+
+        EstadoRecomendacion trasLike = service.registrarVoto(
+                "test-user",
+                track.getId(),
+                TipoVoto.LIKE,
+                null,
+                track.getId()
+        );
+
+        assertEquals(2, trasLike.afinidad().get(Categoria.MIX_URBANO));
     }
 }

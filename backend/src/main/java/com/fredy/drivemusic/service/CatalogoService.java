@@ -13,6 +13,7 @@ import com.fredy.drivemusic.repository.InteraccionRepository;
 import com.fredy.drivemusic.repository.TrackRepository;
 import com.fredy.drivemusic.repository.UsuarioPerfilRepository;
 import jakarta.annotation.PostConstruct;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
@@ -44,23 +45,27 @@ public class CatalogoService {
     private final UsuarioPerfilRepository perfilRepository;
     private final InteraccionRepository interaccionRepository;
     private final YouTubeDiscoveryService discoveryService;
+    private final JdbcTemplate jdbcTemplate;
     private final RestClient oembedClient;
 
     public CatalogoService(
             TrackRepository trackRepository,
             UsuarioPerfilRepository perfilRepository,
             InteraccionRepository interaccionRepository,
-            YouTubeDiscoveryService discoveryService) {
+            YouTubeDiscoveryService discoveryService,
+            JdbcTemplate jdbcTemplate) {
         this.trackRepository = trackRepository;
         this.perfilRepository = perfilRepository;
         this.interaccionRepository = interaccionRepository;
         this.discoveryService = discoveryService;
+        this.jdbcTemplate = jdbcTemplate;
         this.oembedClient = RestClient.builder().baseUrl("https://www.youtube.com").build();
     }
 
     @PostConstruct
     @Transactional
     public void inicializarSemilla() {
+        asegurarEsquemaCompatible();
         if (trackRepository.count() == 0) {
             trackRepository.saveAll(List.of(
                     new TrackEntity("p1", "Rj4RfirEoQQ", "Murder In My Mind", "Kordhell", "KORDHELL", Categoria.DRIFT_PHONK, "Drift Phonk", 15, "SEMILLA"),
@@ -78,6 +83,19 @@ public class CatalogoService {
 
         if (!perfilRepository.existsById(USUARIO_LOCAL_ID)) {
             perfilRepository.save(new UsuarioPerfilEntity(USUARIO_LOCAL_ID, "Fredy (Local)", "", ""));
+        }
+    }
+
+    private void asegurarEsquemaCompatible() {
+        try {
+            jdbcTemplate.execute("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_urbano integer DEFAULT 0 NOT NULL");
+        } catch (Exception ignored) {
+            // Ignorar si el motor de BD tiene sintaxis distinta y la columna ya fue creada por JPA
+        }
+        try {
+            jdbcTemplate.execute("ALTER TABLE tracks DROP CONSTRAINT IF EXISTS tracks_categoria_check");
+        } catch (Exception ignored) {
+            // Ignorar si el constraint no existe
         }
     }
 

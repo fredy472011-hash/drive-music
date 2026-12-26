@@ -35,8 +35,8 @@ public class UsuarioPerfilEntity {
     @Column(name = "afinidad_synth", nullable = false)
     private int afinidadSynth;
 
-    @Column(name = "afinidad_urbano", nullable = false)
-    private int afinidadUrbano;
+    @Column(name = "afinidad_urbano", nullable = false, columnDefinition = "integer default 0 not null")
+    private int afinidadUrbano = 0;
 
     protected UsuarioPerfilEntity() {
     }
