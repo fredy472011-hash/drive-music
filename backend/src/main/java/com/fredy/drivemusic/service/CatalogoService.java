@@ -107,6 +107,11 @@ public class CatalogoService {
         } catch (Exception ignored) {
             // Ignorar si el constraint no existe
         }
+        try {
+            jdbcTemplate.execute("ALTER TABLE interacciones DROP CONSTRAINT IF EXISTS interacciones_tipo_check");
+        } catch (Exception ignored) {
+            // Ignorar si el constraint no existe
+        }
     }
 
     @Transactional(readOnly = true)
@@ -142,25 +147,43 @@ public class CatalogoService {
                 .orElseThrow(() -> new NoSuchElementException("No existe el track " + trackId));
 
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
-        interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), tipo));
+        String sonandoId = (actualId != null && !actualId.isBlank()) ? actualId : trackId;
 
         switch (tipo) {
-            case LIKE -> perfil.ajustarAfinidad(track.getCategoria(), 2);
-            case DISLIKE -> perfil.ajustarAfinidad(track.getCategoria(), -2);
+            case LIKE -> {
+                if (!interaccionRepository.existsByUsuarioIdAndTrackIdAndTipo(perfil.getId(), track.getId(), TipoVoto.LIKE)) {
+                    interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), TipoVoto.LIKE));
+                    perfil.ajustarAfinidad(track.getCategoria(), 2);
+                    perfilRepository.save(perfil);
+                }
+                return construirEstado(perfil, filtro, sonandoId, null);
+            }
+            case UNLIKE -> {
+                long borrados = interaccionRepository.deleteByUsuarioIdAndTrackIdAndTipo(perfil.getId(), track.getId(), TipoVoto.LIKE);
+                if (borrados > 0) {
+                    int afinActual = perfil.obtenerAfinidad(track.getCategoria());
+                    if (afinActual > 0) {
+                        perfil.ajustarAfinidad(track.getCategoria(), -Math.min(2, afinActual));
+                        perfilRepository.save(perfil);
+                    }
+                }
+                return construirEstado(perfil, filtro, sonandoId, null);
+            }
+            case DISLIKE -> {
+                interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), TipoVoto.DISLIKE));
+                perfil.ajustarAfinidad(track.getCategoria(), -2);
+                perfilRepository.save(perfil);
+                if (!sonandoId.equals(trackId)) {
+                    return construirEstado(perfil, filtro, sonandoId, null);
+                }
+                return construirEstado(perfil, filtro, null, trackId);
+            }
             case SKIP -> {
-                // Avanza al siguiente sin castigar la categoría
+                interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), TipoVoto.SKIP));
+                return construirEstado(perfil, filtro, null, trackId);
             }
         }
-        perfilRepository.save(perfil);
-
-        String sonandoId = (actualId != null && !actualId.isBlank()) ? actualId : trackId;
-        if (tipo == TipoVoto.LIKE) {
-            return construirEstado(perfil, filtro, sonandoId, null);
-        }
-        if (tipo == TipoVoto.DISLIKE && !sonandoId.equals(trackId)) {
-            return construirEstado(perfil, filtro, sonandoId, null);
-        }
-        return construirEstado(perfil, filtro, null, trackId);
+        return construirEstado(perfil, filtro, sonandoId, null);
     }
 
     @Transactional
@@ -239,27 +262,83 @@ public class CatalogoService {
         List<TrackEntity> todos = trackRepository.findAll();
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
 
-        List<YouTubeDiscoveryService.ArtistaSemilla> semillas = extraerSemillasRecientes(todos, interacciones, filtro);
+        Set<String> bloqueados = new HashSet<>();
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() == TipoVoto.DISLIKE) {
+                bloqueados.add(inter.getTrackId());
+            }
+        }
 
-        var resultado = discoveryService.descubrir(filtro, semillas, consulta);
+        boolean esBusqueda = consulta != null && !consulta.isBlank();
+        List<YouTubeDiscoveryService.ArtistaSemilla> semillas = extraerSemillasRecientes(todos, interacciones, filtro);
 
         int agregados = 0;
         String primerNuevoId = null;
-        Set<String> vistosEnLote = new HashSet<>();
-        for (TrackEntity candidato : resultado.candidatos()) {
-            if (vistosEnLote.add(candidato.getYoutubeId())
-                    && !trackRepository.existsByYoutubeId(candidato.getYoutubeId())) {
-                TrackEntity guardado = trackRepository.save(candidato);
-                if (primerNuevoId == null) {
-                    primerNuevoId = guardado.getId();
+        String fuente;
+        List<Track> resultadosBusqueda = new ArrayList<>();
+
+        if (esBusqueda) {
+            String termino = consulta.trim().toLowerCase(Locale.ROOT);
+            Set<String> incluidosIds = new HashSet<>();
+
+            if (discoveryService.apiActiva()) {
+                var resultado = discoveryService.descubrir(filtro, semillas, consulta);
+                fuente = resultado.fuente();
+                Set<String> vistosEnLote = new HashSet<>();
+                for (TrackEntity candidato : resultado.candidatos()) {
+                    if (!vistosEnLote.add(candidato.getYoutubeId())) continue;
+                    TrackEntity existente = trackRepository.findByYoutubeId(candidato.getYoutubeId()).orElse(null);
+                    if (existente != null) {
+                        if (!bloqueados.contains(existente.getId()) && incluidosIds.add(existente.getId())) {
+                            resultadosBusqueda.add(toDto(existente));
+                            if (primerNuevoId == null) primerNuevoId = existente.getId();
+                        }
+                    } else {
+                        TrackEntity guardado = trackRepository.save(candidato);
+                        agregados++;
+                        incluidosIds.add(guardado.getId());
+                        resultadosBusqueda.add(toDto(guardado));
+                        if (primerNuevoId == null) primerNuevoId = guardado.getId();
+                    }
                 }
-                agregados++;
+            } else {
+                fuente = "Catálogo local";
+            }
+
+            // Completar (o cubrir modo sin API key) con coincidencias locales en título, artista o canal
+            if (resultadosBusqueda.size() < 12) {
+                for (TrackEntity t : todos) {
+                    if (bloqueados.contains(t.getId()) || incluidosIds.contains(t.getId())) continue;
+                    if (filtro != null && t.getCategoria() != filtro) continue;
+                    boolean coincide = t.getTitulo().toLowerCase(Locale.ROOT).contains(termino)
+                            || t.getArtista().toLowerCase(Locale.ROOT).contains(termino)
+                            || t.getCanal().toLowerCase(Locale.ROOT).contains(termino);
+                    if (coincide && incluidosIds.add(t.getId())) {
+                        resultadosBusqueda.add(toDto(t));
+                        if (primerNuevoId == null) primerNuevoId = t.getId();
+                        if (resultadosBusqueda.size() >= 12) break;
+                    }
+                }
+            }
+        } else {
+            var resultado = discoveryService.descubrir(filtro, semillas, null);
+            fuente = resultado.fuente();
+            Set<String> vistosEnLote = new HashSet<>();
+            for (TrackEntity candidato : resultado.candidatos()) {
+                if (vistosEnLote.add(candidato.getYoutubeId())
+                        && !trackRepository.existsByYoutubeId(candidato.getYoutubeId())) {
+                    TrackEntity guardado = trackRepository.save(candidato);
+                    if (primerNuevoId == null) {
+                        primerNuevoId = guardado.getId();
+                    }
+                    agregados++;
+                }
             }
         }
 
         String idConservar = (actualId != null && !actualId.isBlank()) ? actualId : primerNuevoId;
         EstadoRecomendacion estado = construirEstado(perfil, filtro, idConservar, null);
-        return new DescubrirResponse(agregados, resultado.fuente(), estado);
+        return new DescubrirResponse(agregados, fuente, estado, resultadosBusqueda);
     }
 
     @Transactional

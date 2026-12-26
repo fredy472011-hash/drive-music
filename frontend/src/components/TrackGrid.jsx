@@ -63,9 +63,10 @@ export default function TrackGrid({ tracks, actualId, favoritosIds, onElegir, on
                 <button
                   type="button"
                   className={`icon-heart ${esFav ? 'icon-heart--active' : ''}`}
+                  aria-pressed={esFav}
                   onClick={() => onLike(track.id)}
-                  title="Me gusta"
-                  aria-label={`Me gusta ${track.titulo}`}
+                  title={esFav ? 'Quitar de tus Me gusta' : 'Agregar a tus Me gusta'}
+                  aria-label={`${esFav ? 'Quitar de tus Me gusta' : 'Me gusta'} ${track.titulo}`}
                 >
                   ♥
                 </button>

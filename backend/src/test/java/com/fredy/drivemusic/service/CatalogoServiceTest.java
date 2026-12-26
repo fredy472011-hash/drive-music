@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:drivemusic_test;DB_CLOSE_DELAY=-1",
         "spring.datasource.username=sa",
-        "spring.datasource.password="
+        "spring.datasource.password=",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class CatalogoServiceTest {
@@ -151,5 +152,39 @@ class CatalogoServiceTest {
 
         assertEquals(1, shadxEnTop12);
         assertEquals(1, kuteEnTop12);
+    }
+
+    @Test
+    void toggleLikePermiteDarYQuitarMeGusta() {
+        EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
+        String idActual = inicial.actual().id();
+        Categoria catActual = inicial.actual().categoria();
+
+        EstadoRecomendacion conLike = service.registrarVoto("test-user", idActual, TipoVoto.LIKE, null, idActual);
+        assertTrue(conLike.favoritos().stream().anyMatch(t -> t.id().equals(idActual)));
+        assertEquals(2, conLike.afinidad().get(catActual));
+        assertEquals(idActual, conLike.actual().id());
+
+        EstadoRecomendacion sinLike = service.registrarVoto("test-user", idActual, TipoVoto.UNLIKE, null, idActual);
+        assertFalse(sinLike.favoritos().stream().anyMatch(t -> t.id().equals(idActual)));
+        assertEquals(0, sinLike.afinidad().get(catActual));
+        assertEquals(idActual, sinLike.actual().id());
+    }
+
+    @Test
+    void busquedaDevuelveTodasLasCancionesDelArtistaBuscado() {
+        trackRepository.save(new TrackEntity("mj1", "mj111111111", "Michael Jackson - Billie Jean", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("mj2", "mj222222222", "Michael Jackson - Beat It", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("mj3", "mj333333333", "Michael Jackson - Thriller", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("mj4", "mj444444444", "Michael Jackson - Smooth Criminal", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+
+        EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
+        String idActual = inicial.actual().id();
+
+        var resp = service.descubrirNuevos("test-user", null, "Michael Jackson", idActual);
+
+        assertEquals(4, resp.resultadosBusqueda().size());
+        assertTrue(resp.resultadosBusqueda().stream().allMatch(t -> t.artista().equals("Michael Jackson")));
+        assertEquals(idActual, resp.estado().actual().id());
     }
 }

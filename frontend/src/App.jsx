@@ -15,6 +15,14 @@ import TasteProfile from './components/TasteProfile';
 import TrackGrid from './components/TrackGrid';
 import YouTubePlayer from './components/YouTubePlayer';
 
+function formatearTiempo(seg) {
+  if (!seg || Number.isNaN(seg) || seg <= 0) return '0:00';
+  const total = Math.floor(seg);
+  const min = Math.floor(total / 60);
+  const s = total % 60;
+  return `${min}:${s < 10 ? '0' : ''}${s}`;
+}
+
 export default function App() {
   const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos'
   const [categoria, setCategoria] = useState('');
@@ -37,6 +45,7 @@ export default function App() {
   const [procesandoVoto, setProcesandoVoto] = useState(false);
   const [descubriendo, setDescubriendo] = useState(false);
   const [verVideo, setVerVideo] = useState(true);
+  const [reproductorExpandido, setReproductorExpandido] = useState(false);
   const [mostrarAgregar, setMostrarAgregar] = useState(false);
   const [verTodos, setVerTodos] = useState(false);
   const [reproduciendo, setReproduciendo] = useState(false);
@@ -46,10 +55,12 @@ export default function App() {
   const [historialIds, setHistorialIds] = useState([]);
   const [progreso, setProgreso] = useState({ current: 0, duration: 0 });
   const [consulta, setConsulta] = useState('');
+  const [busquedaActiva, setBusquedaActiva] = useState(null);
   const [aviso, setAviso] = useState('');
   const [error, setError] = useState('');
 
   const playerRef = useRef(null);
+  const heroSectionRef = useRef(null);
 
   const cargarInicial = useCallback(async () => {
     setCargando(true);
@@ -81,11 +92,19 @@ export default function App() {
     setError('');
     try {
       const data = await obtenerEstado(cat, actualId);
-      setEstado(data);
+      setEstado((prev) => ({
+        ...data,
+        actual: actualId && prev.actual?.id === actualId ? prev.actual : data.actual,
+      }));
     } catch (err) {
       setError(err.message || 'No se pudo actualizar el catálogo');
     }
   }, []);
+
+  const favoritosIds = useMemo(
+    () => new Set((estado.favoritos || []).map((t) => t.id)),
+    [estado.favoritos]
+  );
 
   const manejarVoto = useCallback(
     async (tipo, trackIdOpcional, esFinDeCancion = false) => {
@@ -103,9 +122,11 @@ export default function App() {
           }
         }
         const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
-        setEstado(nuevoEstado);
+        setEstado((prev) => ({
+          ...nuevoEstado,
+          actual: cambiaCancion ? nuevoEstado.actual : (prev.actual || nuevoEstado.actual),
+        }));
 
-        // Al terminar una canción automáticamente, suma música nueva en segundo plano si hace falta
         if (esFinDeCancion && nuevoEstado.cola.length < 25) {
           descubrirVideos(categoria, '', nuevoEstado.actual?.id)
             .then((res) => {
@@ -127,6 +148,47 @@ export default function App() {
     [estado.actual, procesandoVoto, categoria]
   );
 
+  const manejarToggleLike = useCallback(
+    async (trackIdOpcional) => {
+      const targetId = trackIdOpcional || estado.actual?.id;
+      if (!targetId) return;
+      const yaEsFav = favoritosIds.has(targetId);
+      const tipo = yaEsFav ? 'UNLIKE' : 'LIKE';
+      setError('');
+
+      // Cambio optimista inmediato en 0ms para que el corazón responda al instante
+      setEstado((prev) => {
+        const favs = prev.favoritos || [];
+        if (yaEsFav) {
+          return { ...prev, favoritos: favs.filter((t) => t.id !== targetId) };
+        }
+        if (favs.some((t) => t.id === targetId)) {
+          return prev;
+        }
+        const candidatos = [
+          prev.actual,
+          ...(prev.cola || []),
+          ...(busquedaActiva?.resultados || []),
+        ].filter(Boolean);
+        const hallado = candidatos.find((t) => t.id === targetId);
+        return hallado ? { ...prev, favoritos: [hallado, ...favs] } : prev;
+      });
+
+      try {
+        const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
+        setEstado((prev) => ({
+          ...nuevoEstado,
+          actual: prev.actual || nuevoEstado.actual,
+        }));
+      } catch (err) {
+        // Revertir si falló la petición
+        setError(err.message || 'No se pudo actualizar tus Me gusta');
+        cargarEstado(categoria, estado.actual?.id);
+      }
+    },
+    [estado.actual, favoritosIds, busquedaActiva, categoria, cargarEstado]
+  );
+
   const manejarAnterior = useCallback(() => {
     if (historialIds.length === 0) return;
     const prevId = historialIds[historialIds.length - 1];
@@ -135,8 +197,49 @@ export default function App() {
     cargarEstado(categoria, prevId);
   }, [historialIds, categoria, cargarEstado]);
 
+  const abrirReproductor = useCallback(() => {
+    if (!estado.actual) return;
+    setVerVideo(true);
+    if (window.innerWidth <= 900) {
+      setReproductorExpandido(true);
+    } else {
+      heroSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [estado.actual]);
+
+  const elegirCancion = useCallback(
+    (id) => {
+      const pool = [
+        ...(busquedaActiva?.resultados || []),
+        ...(estado.cola || []),
+        ...(estado.favoritos || []),
+      ];
+      const trackElegido = pool.find((t) => t.id === id);
+
+      if (estado.actual?.id && estado.actual.id !== id) {
+        setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
+      }
+      setAutoPlay(true);
+      setVerVideo(true);
+
+      if (trackElegido) {
+        setEstado((prev) => ({ ...prev, actual: trackElegido }));
+      }
+
+      if (window.innerWidth <= 900) {
+        setReproductorExpandido(true);
+      } else {
+        heroSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+
+      cargarEstado(categoria, id);
+    },
+    [busquedaActiva, estado.cola, estado.favoritos, estado.actual, categoria, cargarEstado]
+  );
+
   function cambiarCategoria(nuevaCat) {
     setVista('inicio');
+    setBusquedaActiva(null);
     setCategoria(nuevaCat);
     setAviso('');
     cargarEstado(nuevaCat, estado.actual?.id);
@@ -145,29 +248,61 @@ export default function App() {
   async function manejarAgregar(payload) {
     const creado = await agregarTrack(payload);
     setCategoria('');
+    setBusquedaActiva(null);
     setVista('inicio');
     setAviso(`Agregado: ${creado.titulo}`);
     const conservarActual = reproduciendo && estado.actual?.id ? estado.actual.id : creado.id;
     await cargarEstado('', conservarActual);
   }
 
-  async function manejarDescubrir(e) {
+  async function manejarBuscar(e) {
     if (e) e.preventDefault();
+    const termino = consulta.trim();
+    if (!termino) {
+      if (busquedaActiva) setBusquedaActiva(null);
+      return;
+    }
     if (descubriendo) return;
     setDescubriendo(true);
     setError('');
     setAviso('');
+    setVista('inicio');
     try {
-      const res = await descubrirVideos(categoria, consulta, estado.actual?.id);
+      const res = await descubrirVideos(categoria, termino, estado.actual?.id);
       setEstado((prev) => ({
         ...res.estado,
         actual: prev.actual || res.estado.actual,
       }));
-      setConsulta('');
+      const resultados = res.resultadosBusqueda || [];
+      setBusquedaActiva({ termino, resultados });
+      setAviso(
+        resultados.length > 0
+          ? `Mostrando ${resultados.length} resultados para "${termino}" (${res.fuente}).`
+          : `Sin resultados para "${termino}".`
+      );
+    } catch (err) {
+      setError(err.message || 'No se pudo completar la búsqueda');
+    } finally {
+      setDescubriendo(false);
+    }
+  }
+
+  async function manejarDescubrir() {
+    if (descubriendo) return;
+    setDescubriendo(true);
+    setError('');
+    setAviso('');
+    setBusquedaActiva(null);
+    try {
+      const res = await descubrirVideos(categoria, '', estado.actual?.id);
+      setEstado((prev) => ({
+        ...res.estado,
+        actual: prev.actual || res.estado.actual,
+      }));
       setAviso(
         res.nuevosAgregados > 0
           ? `Se sumaron ${res.nuevosAgregados} temas nuevos (${res.fuente}).`
-          : `Sin temas nuevos en ${res.fuente}. Probá otro filtro o cargá tu clave de YouTube API.`
+          : `Catálogo al día (${res.fuente}). Probá buscar un artista o filtro distinto.`
       );
     } catch (err) {
       setError(err.message || 'No se pudieron descubrir temas nuevos');
@@ -182,21 +317,22 @@ export default function App() {
   }
 
   const actual = estado.actual;
-
-  const favoritosIds = useMemo(
-    () => new Set((estado.favoritos || []).map((t) => t.id)),
-    [estado.favoritos]
-  );
+  const esActualFav = actual ? favoritosIds.has(actual.id) : false;
 
   const listaVisible = useMemo(() => {
     if (vista === 'favoritos') {
       return estado.favoritos || [];
     }
+    if (busquedaActiva) {
+      return busquedaActiva.resultados || [];
+    }
     const items = estado.cola || [];
     return verTodos ? items : items.slice(0, 12);
-  }, [vista, estado.cola, estado.favoritos, verTodos]);
+  }, [vista, busquedaActiva, estado.cola, estado.favoritos, verTodos]);
 
   const totalVistaInicio = estado.cola?.length ?? 0;
+  const duracionMax = progreso.duration > 0 ? Math.floor(progreso.duration) : 0;
+  const pctHero = duracionMax > 0 ? Math.min(100, Math.max(0, ((progreso.current || 0) / duracionMax) * 100)) : 0;
 
   const handleProgress = useCallback((current, duration) => {
     setProgreso({ current, duration });
@@ -241,7 +377,7 @@ export default function App() {
     : '';
 
   return (
-    <div className="spotify-shell">
+    <div className={`spotify-shell ${reproductorExpandido ? 'spotify-shell--player-expanded' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
           <span className="brand-dot" aria-hidden="true" />
@@ -254,8 +390,11 @@ export default function App() {
         <nav className="sidebar-nav" aria-label="Menú principal">
           <button
             type="button"
-            className={`nav-btn ${vista === 'inicio' ? 'nav-btn--active' : ''}`}
-            onClick={() => setVista('inicio')}
+            className={`nav-btn ${vista === 'inicio' && !busquedaActiva ? 'nav-btn--active' : ''}`}
+            onClick={() => {
+              setVista('inicio');
+              setBusquedaActiva(null);
+            }}
           >
             Inicio · Para vos
           </button>
@@ -309,20 +448,38 @@ export default function App() {
 
         <div className="main-content">
           <header className="topbar">
-            <form className="search-bar" onSubmit={manejarDescubrir}>
+            <form className="search-bar" onSubmit={manejarBuscar}>
               <input
                 type="search"
                 className="search-input"
-                placeholder={
-                  estado.usaYoutubeApi
-                    ? 'Buscar artista o tema en YouTube (ej. Kordhell, DVRST)...'
-                    : 'Tocá "Descubrir para vos" para traer más temas...'
-                }
+                placeholder="Buscar artista o canción (ej. Michael Jackson, Starboy)..."
                 value={consulta}
                 onChange={(e) => setConsulta(e.target.value)}
               />
-              <button type="submit" className="btn-spotify" disabled={descubriendo}>
-                {descubriendo ? 'Buscando...' : 'Descubrir para vos'}
+              {consulta ? (
+                <button
+                  type="button"
+                  className="btn-clear-input"
+                  aria-label="Limpiar búsqueda"
+                  onClick={() => {
+                    setConsulta('');
+                    setBusquedaActiva(null);
+                    setAviso('');
+                  }}
+                >
+                  ✕
+                </button>
+              ) : null}
+              <button type="submit" className="btn-search" disabled={descubriendo}>
+                Buscar
+              </button>
+              <button
+                type="button"
+                className="btn-spotify"
+                disabled={descubriendo}
+                onClick={manejarDescubrir}
+              >
+                {descubriendo ? 'Cargando...' : 'Descubrir para vos'}
               </button>
             </form>
 
@@ -360,7 +517,21 @@ export default function App() {
           {error ? <div className="alert-error">{error}</div> : null}
 
           {verVideo && actual ? (
-            <section className="hero-video-section">
+            <section
+              ref={heroSectionRef}
+              className={`hero-video-section ${reproductorExpandido ? 'hero-video-section--expanded' : ''}`}
+            >
+              <div className="hero-expanded-header">
+                <span className="hero-expanded-kicker">REPRODUCIENDO AHORA</span>
+                <button
+                  type="button"
+                  className="btn-minimize-player"
+                  onClick={() => setReproductorExpandido(false)}
+                >
+                  ⌄ Minimizar reproductor
+                </button>
+              </div>
+
               <div className="hero-video-box">
                 <YouTubePlayer
                   ref={playerRef}
@@ -380,14 +551,79 @@ export default function App() {
                 <span className="hero-kicker">SONANDO AHORA</span>
                 <h2>{actual.titulo}</h2>
                 <p className="hero-artist">{actual.artista}</p>
+
+                <div className="hero-expanded-controls">
+                  <div className="pb-progress-row">
+                    <span className="pb-time">{formatearTiempo(progreso.current)}</span>
+                    <input
+                      type="range"
+                      className="pb-seek-slider"
+                      min={0}
+                      max={duracionMax > 0 ? duracionMax : 100}
+                      step={1}
+                      value={Math.min(Math.floor(progreso.current || 0), duracionMax > 0 ? duracionMax : 100)}
+                      disabled={duracionMax <= 0}
+                      style={{ '--seek-pct': `${pctHero}%` }}
+                      onChange={(e) => playerRef.current?.seekTo(Number(e.target.value))}
+                      aria-label="Adelantar o retroceder canción"
+                    />
+                    <span className="pb-time pb-time-total">{formatearTiempo(duracionMax)}</span>
+                  </div>
+                  <div className="hero-expanded-btns">
+                    <button
+                      type="button"
+                      className="pb-icon-btn"
+                      disabled={historialIds.length === 0 || procesandoVoto}
+                      onClick={manejarAnterior}
+                      aria-label="Canción anterior"
+                    >
+                      ⏮
+                    </button>
+                    <button
+                      type="button"
+                      className="pb-seek-step"
+                      disabled={duracionMax <= 0}
+                      onClick={() => playerRef.current?.seekTo(Math.max(0, (progreso.current || 0) - 10))}
+                    >
+                      -10s
+                    </button>
+                    <button
+                      type="button"
+                      className="hero-play-big"
+                      onClick={() => playerRef.current?.togglePlay()}
+                      aria-label={reproduciendo ? 'Pausar' : 'Reproducir'}
+                    >
+                      {reproduciendo ? '❚❚' : '▶'}
+                    </button>
+                    <button
+                      type="button"
+                      className="pb-seek-step"
+                      disabled={duracionMax <= 0}
+                      onClick={() => playerRef.current?.seekTo(Math.min(duracionMax, (progreso.current || 0) + 10))}
+                    >
+                      +10s
+                    </button>
+                    <button
+                      type="button"
+                      className="pb-icon-btn"
+                      disabled={procesandoVoto}
+                      onClick={() => manejarVoto('SKIP')}
+                      aria-label="Siguiente recomendada"
+                    >
+                      ⏭
+                    </button>
+                  </div>
+                </div>
+
                 <div className="hero-actions">
                   <button
                     type="button"
-                    className="btn-spotify"
-                    disabled={procesandoVoto}
-                    onClick={() => manejarVoto('LIKE')}
+                    className={`btn-like ${esActualFav ? 'btn-like--active' : ''}`}
+                    aria-pressed={esActualFav}
+                    title={esActualFav ? 'Quitar de tus Me gusta' : 'Agregar a tus Me gusta'}
+                    onClick={() => manejarToggleLike(actual.id)}
                   >
-                    ♥ Me gusta
+                    {esActualFav ? '♥ En tus Me gusta' : '♥ Me gusta'}
                   </button>
                   <button
                     type="button"
@@ -415,12 +651,29 @@ export default function App() {
               <h3>
                 {vista === 'favoritos'
                   ? 'Tus canciones favoritas'
-                  : 'Recomendado según tus gustos'}
+                  : busquedaActiva
+                    ? `Resultados para "${busquedaActiva.termino}"`
+                    : 'Recomendado según tus gustos'}
               </h3>
-              <span className="section-count">{listaVisible.length} temas</span>
+              <div className="section-head-right">
+                {vista === 'inicio' && busquedaActiva ? (
+                  <button
+                    type="button"
+                    className="btn-clear-search"
+                    onClick={() => {
+                      setBusquedaActiva(null);
+                      setConsulta('');
+                      setAviso('');
+                    }}
+                  >
+                    ← Volver a recomendaciones
+                  </button>
+                ) : null}
+                <span className="section-count">{listaVisible.length} temas</span>
+              </div>
             </div>
 
-            {vista === 'inicio' ? (
+            {vista === 'inicio' && !busquedaActiva ? (
               <CategoryFilter
                 activa={categoria}
                 afinidad={estado.afinidad}
@@ -436,16 +689,10 @@ export default function App() {
                   tracks={listaVisible}
                   actualId={actual?.id}
                   favoritosIds={favoritosIds}
-                  onElegir={(id) => {
-                    if (actual?.id && actual.id !== id) {
-                      setHistorialIds((prev) => [...prev.slice(-19), actual.id]);
-                    }
-                    setAutoPlay(true);
-                    cargarEstado(categoria, id);
-                  }}
-                  onLike={(id) => manejarVoto('LIKE', id)}
+                  onElegir={elegirCancion}
+                  onLike={(id) => manejarToggleLike(id)}
                 />
-                {vista === 'inicio' && totalVistaInicio > 12 ? (
+                {vista === 'inicio' && !busquedaActiva && totalVistaInicio > 12 ? (
                   <div className="grid-more-wrap">
                     <button
                       type="button"
@@ -466,6 +713,7 @@ export default function App() {
 
       <PlayerBar
         actual={actual}
+        esFavorito={esActualFav}
         reproduciendo={reproduciendo}
         progreso={progreso}
         volumen={volumen}
@@ -473,6 +721,7 @@ export default function App() {
         verVideo={verVideo}
         procesando={procesandoVoto}
         puedeAnterior={historialIds.length > 0}
+        onAbrirReproductor={abrirReproductor}
         onTogglePlay={() => playerRef.current?.togglePlay()}
         onAnterior={manejarAnterior}
         onSeek={(seg) => playerRef.current?.seekTo(seg)}
@@ -481,6 +730,7 @@ export default function App() {
           setVolumen(v);
         }}
         onToggleMute={() => setSilenciado((m) => !m)}
+        onToggleLike={() => manejarToggleLike(actual?.id)}
         onVoto={(tipo) => manejarVoto(tipo)}
         onToggleVideo={() => setVerVideo((v) => !v)}
       />

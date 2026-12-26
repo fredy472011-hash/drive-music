@@ -87,13 +87,10 @@ public class YouTubeDiscoveryService {
         String texto = ((artista == null ? "" : artista) + " " + (titulo == null ? "" : titulo))
                 .toLowerCase(Locale.ROOT);
 
-        if (texto.contains("dark phonk")) return Categoria.DARK_PHONK;
-        if (texto.contains("phonk house")) return Categoria.PHONK_HOUSE;
-        if (texto.contains("phonk")) return Categoria.DRIFT_PHONK;
-        if (texto.contains("synthwave") || texto.contains("retrowave")
-                || texto.contains("lofi") || texto.contains("vaporwave")
-                || texto.contains("chillwave")) {
-            return Categoria.SYNTH_PHONK;
+        Categoria porPalabras = detectarCategoriaPorPalabras(texto);
+        if (porPalabras == Categoria.DARK_PHONK || porPalabras == Categoria.PHONK_HOUSE
+                || porPalabras == Categoria.DRIFT_PHONK || porPalabras == Categoria.SYNTH_PHONK) {
+            return porPalabras;
         }
 
         Categoria desdeDeezer = detectarCategoriaEnDeezer(artista, titulo);
@@ -101,16 +98,30 @@ public class YouTubeDiscoveryService {
             return desdeDeezer;
         }
 
-        if (texto.contains("rap") || texto.contains("hip hop") || texto.contains("hip-hop")
-                || texto.contains("trap") || texto.contains("reggaeton") || texto.contains("r&b")
-                || texto.contains("urbano") || texto.contains("drill")) {
+        return porPalabras != null ? porPalabras : Categoria.POP;
+    }
+
+    static Categoria detectarCategoriaPorPalabras(String texto) {
+        if (texto == null) return null;
+        String lower = texto.toLowerCase(Locale.ROOT);
+        if (lower.contains("dark phonk")) return Categoria.DARK_PHONK;
+        if (lower.contains("phonk house")) return Categoria.PHONK_HOUSE;
+        if (lower.contains("phonk")) return Categoria.DRIFT_PHONK;
+        if (lower.contains("synthwave") || lower.contains("retrowave")
+                || lower.contains("lofi") || lower.contains("vaporwave")
+                || lower.contains("chillwave")) {
+            return Categoria.SYNTH_PHONK;
+        }
+        if (lower.contains("rap") || lower.contains("hip hop") || lower.contains("hip-hop")
+                || lower.contains("trap") || lower.contains("reggaeton") || lower.contains("r&b")
+                || lower.contains("urbano") || lower.contains("drill")) {
             return Categoria.MIX_URBANO;
         }
-        if (texto.contains("house") || texto.contains("techno") || texto.contains("edm")
-                || texto.contains("electro")) {
+        if (lower.contains("house") || lower.contains("techno") || lower.contains("edm")
+                || lower.contains("electro")) {
             return Categoria.PHONK_HOUSE;
         }
-        return Categoria.POP;
+        return null;
     }
 
     private Categoria detectarCategoriaEnDeezer(String artista, String titulo) {
@@ -228,26 +239,33 @@ public class YouTubeDiscoveryService {
             List<TrackEntity> crudos = buscarEnYouTubeApi(
                     query,
                     filtroExplicito != null ? filtroExplicito : Categoria.POP,
-                    6,
+                    12,
                     "Búsqueda",
                     null
             );
-            if (filtroExplicito != null) {
+            if (filtroExplicito != null || crudos.isEmpty()) {
                 return crudos;
             }
-            return crudos.stream()
-                    .map(t -> new TrackEntity(
-                            t.getId(),
-                            t.getYoutubeId(),
-                            t.getTitulo(),
-                            t.getArtista(),
-                            t.getCanal(),
-                            detectarCategoria(t.getArtista(), t.getTitulo(), null),
-                            t.getEtiqueta(),
-                            t.getPuntajeBase(),
-                            t.getOrigen()
-                    ))
-                    .toList();
+            // Como máximo 1 llamada a Deezer para la categoría base de la búsqueda (< 400ms)
+            TrackEntity primero = crudos.get(0);
+            Categoria catBaseBusqueda = detectarCategoria(primero.getArtista(), primero.getTitulo(), null);
+            List<TrackEntity> clasificados = new ArrayList<>(crudos.size());
+            for (TrackEntity t : crudos) {
+                Categoria porPalabras = detectarCategoriaPorPalabras(t.getArtista() + " " + t.getTitulo());
+                Categoria catFinal = porPalabras != null ? porPalabras : catBaseBusqueda;
+                clasificados.add(new TrackEntity(
+                        t.getId(),
+                        t.getYoutubeId(),
+                        t.getTitulo(),
+                        t.getArtista(),
+                        t.getCanal(),
+                        catFinal,
+                        t.getEtiqueta(),
+                        t.getPuntajeBase(),
+                        t.getOrigen()
+                ));
+            }
+            return clasificados;
         }
 
         List<TrackEntity> acumulados = new ArrayList<>();

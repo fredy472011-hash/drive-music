@@ -10,6 +10,7 @@ function formatearTiempo(seg) {
 
 export default function PlayerBar({
   actual,
+  esFavorito = false,
   reproduciendo,
   progreso,
   volumen,
@@ -17,11 +18,13 @@ export default function PlayerBar({
   verVideo,
   procesando,
   puedeAnterior,
+  onAbrirReproductor,
   onTogglePlay,
   onAnterior,
   onSeek,
   onVolumenChange,
   onToggleMute,
+  onToggleLike,
   onVoto,
   onToggleVideo,
 }) {
@@ -66,24 +69,32 @@ export default function PlayerBar({
       <div className="pb-left">
         {actual ? (
           <>
-            <img
-              src={`https://i.ytimg.com/vi/${actual.youtubeId}/mqdefault.jpg`}
-              alt=""
-              className="pb-thumb"
-            />
-            <div className="pb-meta">
-              <div className="pb-title" title={actual.titulo}>
-                {actual.titulo}
-              </div>
-              <div className="pb-artist">{actual.artista}</div>
-            </div>
             <button
               type="button"
-              className="pb-action pb-like"
-              disabled={procesando}
-              onClick={() => onVoto('LIKE')}
-              title="Me gusta (+3 artista, +2 estilo)"
-              aria-label="Me gusta"
+              className="pb-track-trigger"
+              onClick={onAbrirReproductor}
+              title="Abrir reproductor"
+              aria-label={`Abrir reproductor de ${actual.titulo}`}
+            >
+              <img
+                src={`https://i.ytimg.com/vi/${actual.youtubeId}/mqdefault.jpg`}
+                alt=""
+                className="pb-thumb"
+              />
+              <div className="pb-meta">
+                <div className="pb-title" title={actual.titulo}>
+                  {actual.titulo}
+                </div>
+                <div className="pb-artist">{actual.artista}</div>
+              </div>
+            </button>
+            <button
+              type="button"
+              className={`pb-action pb-like ${esFavorito ? 'pb-like--active' : ''}`}
+              aria-pressed={esFavorito}
+              onClick={onToggleLike}
+              title={esFavorito ? 'Quitar de tus Me gusta' : 'Agregar a tus Me gusta'}
+              aria-label={esFavorito ? 'Quitar de tus Me gusta' : 'Agregar a tus Me gusta'}
             >
               ♥
             </button>
