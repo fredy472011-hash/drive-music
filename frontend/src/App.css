@@ -908,20 +908,20 @@ select {
 @media (max-width: 900px) {
   .spotify-shell {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas:
       'sidebar'
-      'main'
-      'player';
+      'main';
     height: auto;
     min-height: 100vh;
     overflow: visible;
-    padding: 4px 4px 0;
+    padding: 4px 4px 76px;
+    gap: 6px;
   }
 
   .sidebar {
-    padding: 12px;
-    gap: 10px;
+    padding: 10px 12px;
+    gap: 8px;
   }
 
   .sidebar-nav {
@@ -931,12 +931,13 @@ select {
   }
 
   .nav-btn {
-    padding: 7px 10px;
-    font-size: 0.82rem;
+    padding: 6px 10px;
+    font-size: 0.8rem;
   }
 
   .sidebar-taste,
-  .mini-player-dock {
+  .mini-player-dock,
+  .topbar-right {
     display: none;
   }
 
@@ -944,10 +945,31 @@ select {
     padding: 12px 12px 24px;
   }
 
+  .topbar {
+    margin-bottom: 12px;
+  }
+
+  .search-bar {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .search-input {
+    min-width: 0;
+    width: 100%;
+    flex: 1 1 200px;
+  }
+
+  .search-bar .btn-spotify {
+    width: 100%;
+  }
+
   .hero-video-section {
     grid-template-columns: 1fr;
-    padding: 12px;
-    gap: 12px;
+    padding: 10px;
+    gap: 10px;
+    margin-bottom: 16px;
   }
 
   .track-grid {
@@ -956,14 +978,35 @@ select {
   }
 
   .player-bar {
-    grid-template-columns: 1fr;
-    gap: 8px;
-    padding: 10px 12px;
-    position: sticky;
+    position: fixed;
+    left: 0;
+    right: 0;
     bottom: 0;
+    z-index: 50;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #0b0b0d;
+    border-top: 1px solid #282828;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.75);
   }
 
-  .pb-right {
-    justify-content: space-between;
+  .pb-progress-row,
+  .pb-right,
+  .pb-dislike {
+    display: none;
+  }
+
+  .pb-thumb {
+    width: 44px;
+    height: 44px;
+  }
+
+  .pb-controls {
+    gap: 8px;
+  }
+
+  .pb-next-btn {
+    font-size: 0.78rem;
   }
 }
