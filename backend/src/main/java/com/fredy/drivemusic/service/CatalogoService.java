@@ -104,7 +104,12 @@ public class CatalogoService {
     }
 
     @Transactional
-    public EstadoRecomendacion registrarVoto(String usuarioId, String trackId, TipoVoto tipo, Categoria filtro) {
+    public EstadoRecomendacion registrarVoto(
+            String usuarioId,
+            String trackId,
+            TipoVoto tipo,
+            Categoria filtro,
+            String actualId) {
         TrackEntity track = trackRepository.findById(trackId)
                 .orElseThrow(() -> new NoSuchElementException("No existe el track " + trackId));
 
@@ -120,6 +125,13 @@ public class CatalogoService {
         }
         perfilRepository.save(perfil);
 
+        String sonandoId = (actualId != null && !actualId.isBlank()) ? actualId : trackId;
+        if (tipo == TipoVoto.LIKE) {
+            return construirEstado(perfil, filtro, sonandoId, null);
+        }
+        if (tipo == TipoVoto.DISLIKE && !sonandoId.equals(trackId)) {
+            return construirEstado(perfil, filtro, sonandoId, null);
+        }
         return construirEstado(perfil, filtro, null, trackId);
     }
 

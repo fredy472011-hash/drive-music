@@ -35,9 +35,10 @@ export async function obtenerEstado(categoria, actualId) {
   return res.json();
 }
 
-export async function votarTrack(trackId, tipo, categoria) {
+export async function votarTrack(trackId, tipo, categoria, actualId) {
   const params = new URLSearchParams();
   if (categoria) params.set('categoria', categoria);
+  if (actualId) params.set('actualId', actualId);
 
   const query = params.toString();
   const res = await fetch(

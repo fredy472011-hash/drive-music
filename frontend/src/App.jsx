@@ -90,7 +90,7 @@ export default function App() {
       setError('');
       setAviso('');
       try {
-        const nuevoEstado = await votarTrack(targetId, tipo, categoria);
+        const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
         setEstado(nuevoEstado);
       } catch (err) {
         setError(err.message || 'No se pudo registrar el voto');

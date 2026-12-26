@@ -27,7 +27,7 @@ class CatalogoServiceTest {
     private CatalogoService service;
 
     @Test
-    void likeSubeAfinidadDeSubgeneroYGuardaArtistaFavorito() {
+    void likeSubeAfinidadDeSubgeneroYMantieneCancionActual() {
         EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
         assertNotNull(inicial.actual());
 
@@ -35,19 +35,22 @@ class CatalogoServiceTest {
         String artista = inicial.actual().artista();
         Categoria catActual = inicial.actual().categoria();
 
-        EstadoRecomendacion siguiente = service.registrarVoto("test-user", idActual, TipoVoto.LIKE, null);
+        EstadoRecomendacion trasLike = service.registrarVoto("test-user", idActual, TipoVoto.LIKE, null, idActual);
 
-        assertEquals(2, siguiente.afinidad().get(catActual));
-        assertTrue(siguiente.artistasFavoritos().contains(artista));
-        assertFalse(siguiente.favoritos().isEmpty());
-        assertNotEquals(idActual, siguiente.actual().id());
+        assertEquals(2, trasLike.afinidad().get(catActual));
+        assertTrue(trasLike.artistasFavoritos().contains(artista));
+        assertFalse(trasLike.favoritos().isEmpty());
+        assertEquals(idActual, trasLike.actual().id());
+
+        EstadoRecomendacion trasSkip = service.registrarVoto("test-user", idActual, TipoVoto.SKIP, null, idActual);
+        assertNotEquals(idActual, trasSkip.actual().id());
     }
 
     @Test
     void dislikeExcluyeElVideoParaEseUsuario() {
         String id = service.listar("test-user", null).get(0).id();
 
-        service.registrarVoto("test-user", id, TipoVoto.DISLIKE, null);
+        service.registrarVoto("test-user", id, TipoVoto.DISLIKE, null, id);
 
         boolean sigueEnCatalogo = service.listar("test-user", null).stream().anyMatch(t -> t.id().equals(id));
         assertFalse(sigueEnCatalogo);

@@ -55,12 +55,14 @@ public class TrackController {
             Authentication authentication,
             @PathVariable String id,
             @RequestParam(required = false) Categoria categoria,
+            @RequestParam(required = false) String actualId,
             @Valid @RequestBody VotoRequest voto) {
         return catalogoService.registrarVoto(
                 AuthController.resolverUsuarioId(authentication),
                 id,
                 voto.tipo(),
-                categoria
+                categoria,
+                actualId
         );
     }
 
