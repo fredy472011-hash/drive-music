@@ -1,13 +1,14 @@
 export const CATEGORIAS = [
   { id: '', label: 'Todo' },
-  { id: 'AUTOS', label: 'Autos' },
-  { id: 'MUSICA', label: 'Música' },
-  { id: 'AUTOSUPERACION', label: 'Autosuperación' },
+  { id: 'DRIFT_PHONK', label: 'Drift Phonk' },
+  { id: 'PHONK_HOUSE', label: 'Phonk House' },
+  { id: 'DARK_PHONK', label: 'Dark Phonk' },
+  { id: 'SYNTH_PHONK', label: 'Synthwave' },
 ];
 
 export default function CategoryFilter({ activa, afinidad, onSelect }) {
   return (
-    <div className="category-bar" role="tablist" aria-label="Filtrar por categoría">
+    <div className="category-bar" role="tablist" aria-label="Filtrar por subgénero">
       {CATEGORIAS.map((cat) => {
         const esActiva = activa === cat.id;
         const puntaje = cat.id ? afinidad?.[cat.id] ?? 0 : null;
@@ -22,8 +23,8 @@ export default function CategoryFilter({ activa, afinidad, onSelect }) {
             onClick={() => onSelect(cat.id)}
           >
             <span>{cat.label}</span>
-            {puntaje !== null && puntaje !== 0 ? (
-              <span className="chip-score">{puntaje > 0 ? `+${puntaje}` : puntaje}</span>
+            {puntaje !== null && puntaje > 0 ? (
+              <span className="chip-score">+{puntaje}</span>
             ) : null}
           </button>
         );

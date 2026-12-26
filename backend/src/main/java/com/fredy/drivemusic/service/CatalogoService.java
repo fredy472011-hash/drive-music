@@ -19,6 +19,7 @@ import org.springframework.web.client.RestClient;
 
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,14 +63,16 @@ public class CatalogoService {
     public void inicializarSemilla() {
         if (trackRepository.count() == 0) {
             trackRepository.saveAll(List.of(
-                    new TrackEntity("t1", "9j3mEUh7QV4", "Porsche 992 GT3 RS Nightdrive | 4K Cinematic", "LR Media", Categoria.AUTOS, "Night Drive 4K", 10, "SEMILLA"),
-                    new TrackEntity("t2", "4xDzrJKXOOY", "Synthwave Radio - Beats to Chill / Drive", "Lofi Girl", Categoria.MUSICA, "Synthwave", 10, "SEMILLA"),
-                    new TrackEntity("t3", "vv-yqq2pwOo", "Lift Run Shoot - Cameron Hanes x David Goggins", "Elevation 0m", Categoria.AUTOSUPERACION, "Disciplina", 10, "SEMILLA"),
-                    new TrackEntity("t4", "LuDN2bCIyus", "Ken Block's Gymkhana Five: San Francisco", "DC Shoes", Categoria.AUTOS, "Drift / Motor", 9, "SEMILLA"),
-                    new TrackEntity("t5", "K4DyBUG242c", "Cartoon, Jéja - On & On (feat. Daniel Levi)", "NoCopyrightSounds", Categoria.MUSICA, "Electrónica", 9, "SEMILLA"),
-                    new TrackEntity("t6", "H14bBuluwB8", "Grit: The Power of Passion and Perseverance", "TED - Angela Duckworth", Categoria.AUTOSUPERACION, "Mentalidad", 9, "SEMILLA"),
-                    new TrackEntity("t7", "SO2Li9BMQp8", "Ken Block's Electrikhana: Las Vegas", "Hoonigan", Categoria.AUTOS, "Audi S1 Hoonitron", 8, "SEMILLA"),
-                    new TrackEntity("t8", "J2X5mJ3HDYE", "DEAF KEV - Invincible", "NoCopyrightSounds", Categoria.MUSICA, "Glitch Hop", 8, "SEMILLA")
+                    new TrackEntity("p1", "Rj4RfirEoQQ", "Murder In My Mind", "Kordhell", "KORDHELL", Categoria.DRIFT_PHONK, "Drift Phonk", 15, "SEMILLA"),
+                    new TrackEntity("p2", "ao4RCon11eY", "Close Eyes", "DVRST", "DVRST", Categoria.SYNTH_PHONK, "Atmospheric Phonk", 14, "SEMILLA"),
+                    new TrackEntity("p3", "317RHaFF7Xk", "METAMORPHOSIS", "INTERWORLD", "PHONK DOMAIN", Categoria.PHONK_HOUSE, "Phonk House", 14, "SEMILLA"),
+                    new TrackEntity("p4", "_xv5rO_0PZM", "Sahara (Slowed + Reverb)", "Hensonn", "SLOWERB", Categoria.DRIFT_PHONK, "Drift / Bass", 13, "SEMILLA"),
+                    new TrackEntity("p5", "NS8DPG62Fto", "Override", "KSLV Noh", "KSLV", Categoria.DRIFT_PHONK, "Drift Phonk", 13, "SEMILLA"),
+                    new TrackEntity("p6", "z9nHtotESH4", "Scary Garry", "Kaito Shoma", "Kaito Shoma", Categoria.DARK_PHONK, "Dark Phonk", 12, "SEMILLA"),
+                    new TrackEntity("p7", "BRh3Esg0jV4", "RAVE", "Dxrk ダーク", "Non Copyright Songs", Categoria.PHONK_HOUSE, "Phonk House", 12, "SEMILLA"),
+                    new TrackEntity("p8", "r0zG_BPlBAQ", "NEON BLADE", "MoonDeity", "MoonDeity", Categoria.DARK_PHONK, "Dark Phonk", 12, "SEMILLA"),
+                    new TrackEntity("p9", "4xDzrJKXOOY", "Synthwave Radio - Beats to Chill / Drive", "Lofi Girl", "Lofi Girl", Categoria.SYNTH_PHONK, "Night Drive", 10, "SEMILLA"),
+                    new TrackEntity("p10", "K4DyBUG242c", "On & On (feat. Daniel Levi)", "Cartoon & Jéja", "NoCopyrightSounds", Categoria.PHONK_HOUSE, "Electrónica", 9, "SEMILLA")
             ));
         }
 
@@ -112,7 +115,7 @@ public class CatalogoService {
             case LIKE -> perfil.ajustarAfinidad(track.getCategoria(), 2);
             case DISLIKE -> perfil.ajustarAfinidad(track.getCategoria(), -2);
             case SKIP -> {
-                // Solo avanza al siguiente
+                // Avanza al siguiente sin castigar la categoría
             }
         }
         perfilRepository.save(perfil);
@@ -129,7 +132,7 @@ public class CatalogoService {
             return toDto(existente.get());
         }
 
-        String titulo = "Video de YouTube (" + youtubeId + ")";
+        String titulo = "Track de YouTube (" + youtubeId + ")";
         String canal = "YouTube";
 
         try {
@@ -146,21 +149,23 @@ public class CatalogoService {
                 }
             }
         } catch (Exception ignored) {
-            // Conservamos el título por defecto si oEmbed no responde
+            // Conservamos el título por defecto si oEmbed falla
         }
 
+        String artista = YouTubeDiscoveryService.extraerArtistaDeTitulo(titulo, canal);
         String etiqueta = (request.etiqueta() == null || request.etiqueta().isBlank())
-                ? "Agregado por vos"
+                ? "Tu música"
                 : request.etiqueta().trim();
 
         TrackEntity entidad = new TrackEntity(
                 "u-" + UUID.randomUUID().toString().substring(0, 8),
                 youtubeId,
                 titulo,
+                artista,
                 canal,
                 request.categoria(),
                 etiqueta,
-                15,
+                16,
                 "USUARIO"
         );
         return toDto(trackRepository.save(entidad));
@@ -169,9 +174,13 @@ public class CatalogoService {
     @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta) {
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
+        List<TrackEntity> todos = trackRepository.findAll();
+        List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
 
+        List<String> artistasFav = extraerArtistasFavoritos(todos, interacciones);
         Categoria categoriaObjetivo = filtro != null ? filtro : categoriaFavorita(perfil);
-        var resultado = discoveryService.descubrir(categoriaObjetivo, consulta);
+
+        var resultado = discoveryService.descubrir(categoriaObjetivo, artistasFav, consulta);
 
         int agregados = 0;
         String primerNuevoId = null;
@@ -230,11 +239,14 @@ public class CatalogoService {
         }
 
         List<TrackEntity> todos = trackRepository.findAll();
+        Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
+        List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
 
         List<TrackEntity> candidatos = todos.stream()
                 .filter(t -> !bloqueados.contains(t.getId()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
-                .sorted(Comparator.comparingInt((TrackEntity t) -> calcularPuntaje(t, perfil, vistos)).reversed())
+                .sorted(Comparator.comparingInt((TrackEntity t) ->
+                        calcularPuntaje(t, perfil, afinidadArtista, vistos)).reversed())
                 .toList();
 
         Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
@@ -245,6 +257,7 @@ public class CatalogoService {
                     List.of(),
                     extraerFavoritos(todos, favoritosIds, bloqueados),
                     mapaAfinidad,
+                    artistasFavoritos,
                     todos.size(),
                     discoveryService.apiActiva()
             );
@@ -280,9 +293,42 @@ public class CatalogoService {
                 cola,
                 extraerFavoritos(todos, favoritosIds, bloqueados),
                 mapaAfinidad,
+                artistasFavoritos,
                 todos.size(),
                 discoveryService.apiActiva()
         );
+    }
+
+    private Map<String, Integer> calcularAfinidadPorArtista(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones) {
+        Map<String, String> artistaPorTrack = new HashMap<>();
+        for (TrackEntity t : todos) {
+            artistaPorTrack.put(t.getId(), t.getArtista());
+        }
+
+        Map<String, Integer> mapa = new HashMap<>();
+        for (InteraccionEntity inter : interacciones) {
+            String artista = artistaPorTrack.get(inter.getTrackId());
+            if (artista == null) continue;
+            if (inter.getTipo() == TipoVoto.LIKE) {
+                mapa.merge(artista, 3, Integer::sum);
+            } else if (inter.getTipo() == TipoVoto.DISLIKE) {
+                mapa.merge(artista, -3, Integer::sum);
+            }
+        }
+        return mapa;
+    }
+
+    private List<String> extraerArtistasFavoritos(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones) {
+        return calcularAfinidadPorArtista(todos, interacciones).entrySet().stream()
+                .filter(e -> e.getValue() > 0)
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(5)
+                .map(Map.Entry::getKey)
+                .toList();
     }
 
     private List<Track> extraerFavoritos(List<TrackEntity> todos, Set<String> favoritosIds, Set<String> bloqueados) {
@@ -292,14 +338,19 @@ public class CatalogoService {
                 .toList();
     }
 
-    private int calcularPuntaje(TrackEntity track, UsuarioPerfilEntity perfil, Set<String> vistos) {
+    private int calcularPuntaje(
+            TrackEntity track,
+            UsuarioPerfilEntity perfil,
+            Map<String, Integer> afinidadArtista,
+            Set<String> vistos) {
         int pesoCategoria = perfil.obtenerAfinidad(track.getCategoria()) * 10;
+        int pesoArtista = afinidadArtista.getOrDefault(track.getArtista(), 0) * 15;
         int penalizacionVisto = vistos.contains(track.getId()) ? -50 : 0;
-        return track.getPuntajeBase() + pesoCategoria + penalizacionVisto;
+        return track.getPuntajeBase() + pesoCategoria + pesoArtista + penalizacionVisto;
     }
 
     private Categoria categoriaFavorita(UsuarioPerfilEntity perfil) {
-        Categoria mejor = Categoria.MUSICA;
+        Categoria mejor = Categoria.DRIFT_PHONK;
         int max = Integer.MIN_VALUE;
         for (Categoria c : Categoria.values()) {
             int val = perfil.obtenerAfinidad(c);
@@ -313,9 +364,9 @@ public class CatalogoService {
 
     private Map<Categoria, Integer> mapaAfinidad(UsuarioPerfilEntity perfil) {
         Map<Categoria, Integer> map = new EnumMap<>(Categoria.class);
-        map.put(Categoria.AUTOS, perfil.getAfinidadAutos());
-        map.put(Categoria.MUSICA, perfil.getAfinidadMusica());
-        map.put(Categoria.AUTOSUPERACION, perfil.getAfinidadAutosuperacion());
+        for (Categoria c : Categoria.values()) {
+            map.put(c, perfil.obtenerAfinidad(c));
+        }
         return Map.copyOf(map);
     }
 
@@ -324,6 +375,7 @@ public class CatalogoService {
                 entity.getId(),
                 entity.getYoutubeId(),
                 entity.getTitulo(),
+                entity.getArtista(),
                 entity.getCanal(),
                 entity.getCategoria(),
                 entity.getEtiqueta(),

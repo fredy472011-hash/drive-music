@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_BASE,
   agregarTrack,
@@ -10,23 +10,20 @@ import {
 } from './api/tracksApi';
 import AddTrackForm from './components/AddTrackForm';
 import CategoryFilter from './components/CategoryFilter';
-import QueueBento from './components/QueueBento';
+import PlayerBar from './components/PlayerBar';
 import TasteProfile from './components/TasteProfile';
+import TrackGrid from './components/TrackGrid';
 import YouTubePlayer from './components/YouTubePlayer';
 
-const ETIQUETA_CAT = {
-  AUTOS: 'Autos',
-  MUSICA: 'Música',
-  AUTOSUPERACION: 'Autosuperación',
-};
-
 export default function App() {
+  const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos'
   const [categoria, setCategoria] = useState('');
   const [estado, setEstado] = useState({
     actual: null,
     cola: [],
     favoritos: [],
     afinidad: {},
+    artistasFavoritos: [],
     totalCatalogo: 0,
     usaYoutubeApi: false,
   });
@@ -39,10 +36,15 @@ export default function App() {
   const [cargando, setCargando] = useState(true);
   const [procesandoVoto, setProcesandoVoto] = useState(false);
   const [descubriendo, setDescubriendo] = useState(false);
-  const [modoCine, setModoCine] = useState(false);
+  const [verVideo, setVerVideo] = useState(true);
+  const [mostrarAgregar, setMostrarAgregar] = useState(false);
+  const [reproduciendo, setReproduciendo] = useState(false);
+  const [progreso, setProgreso] = useState({ current: 0, duration: 0 });
   const [consulta, setConsulta] = useState('');
   const [aviso, setAviso] = useState('');
   const [error, setError] = useState('');
+
+  const playerRef = useRef(null);
 
   const cargarInicial = useCallback(async () => {
     setCargando(true);
@@ -81,13 +83,14 @@ export default function App() {
   }, []);
 
   const manejarVoto = useCallback(
-    async (tipo) => {
-      if (!estado.actual || procesandoVoto) return;
+    async (tipo, trackIdOpcional) => {
+      const targetId = trackIdOpcional || estado.actual?.id;
+      if (!targetId || procesandoVoto) return;
       setProcesandoVoto(true);
       setError('');
       setAviso('');
       try {
-        const nuevoEstado = await votarTrack(estado.actual.id, tipo, categoria);
+        const nuevoEstado = await votarTrack(targetId, tipo, categoria);
         setEstado(nuevoEstado);
       } catch (err) {
         setError(err.message || 'No se pudo registrar el voto');
@@ -98,20 +101,8 @@ export default function App() {
     [estado.actual, procesandoVoto, categoria]
   );
 
-  // Atajos de teclado rápidos (L: Me gusta, N: Siguiente, F: Modo cine)
-  useEffect(() => {
-    function onKeyDown(e) {
-      const tag = e.target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (e.key === 'l' || e.key === 'L') manejarVoto('LIKE');
-      if (e.key === 'n' || e.key === 'N') manejarVoto('SKIP');
-      if (e.key === 'f' || e.key === 'F') setModoCine((v) => !v);
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [manejarVoto]);
-
   function cambiarCategoria(nuevaCat) {
+    setVista('inicio');
     setCategoria(nuevaCat);
     setAviso('');
     cargarEstado(nuevaCat, null);
@@ -120,6 +111,7 @@ export default function App() {
   async function manejarAgregar(payload) {
     const creado = await agregarTrack(payload);
     setCategoria('');
+    setVista('inicio');
     setAviso(`Agregado: ${creado.titulo}`);
     await cargarEstado('', creado.id);
   }
@@ -136,11 +128,11 @@ export default function App() {
       setConsulta('');
       setAviso(
         res.nuevosAgregados > 0
-          ? `Se sumaron ${res.nuevosAgregados} videos nuevos desde ${res.fuente}.`
-          : `Ya tenés los últimos videos de ${res.fuente}. Probá otra categoría o pegá un link.`
+          ? `Se sumaron ${res.nuevosAgregados} temas nuevos (${res.fuente}).`
+          : `Sin temas nuevos en ${res.fuente}. Probá otro filtro o cargá tu clave de YouTube API.`
       );
     } catch (err) {
-      setError(err.message || 'No se pudieron descubrir videos nuevos');
+      setError(err.message || 'No se pudieron descubrir temas nuevos');
     } finally {
       setDescubriendo(false);
     }
@@ -152,179 +144,235 @@ export default function App() {
   }
 
   const actual = estado.actual;
+
+  const favoritosIds = useMemo(
+    () => new Set((estado.favoritos || []).map((t) => t.id)),
+    [estado.favoritos]
+  );
+
+  const listaVisible = useMemo(() => {
+    if (vista === 'favoritos') {
+      return estado.favoritos || [];
+    }
+    const items = [];
+    if (actual) items.push(actual);
+    if (estado.cola) items.push(...estado.cola);
+    return items;
+  }, [vista, actual, estado.cola, estado.favoritos]);
+
+  const handleProgress = useCallback((current, duration) => {
+    setProgreso({ current, duration });
+  }, []);
+
   const ambientThumb = actual
     ? `https://i.ytimg.com/vi/${actual.youtubeId}/hqdefault.jpg`
     : '';
 
   return (
-    <div className="app-viewport">
-      {ambientThumb ? (
-        <div
-          className="ambient-backdrop"
-          style={{ backgroundImage: `url(${ambientThumb})` }}
-          aria-hidden="true"
-        />
-      ) : null}
-
-      <div className="app-shell">
-        <header className="topbar">
-          <div className="brand">
-            <span className="brand-dot" aria-hidden="true" />
-            <div>
-              <h1>Drive Music</h1>
-              <p className="subtitle">Autos, música y enfoque · Recomendador propio</p>
-            </div>
+    <div className="spotify-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <span className="brand-dot" aria-hidden="true" />
+          <div>
+            <h1>Drive Music</h1>
+            <span className="brand-sub">Phonk &amp; Night Drive</span>
           </div>
+        </div>
 
-          <form className="discover-bar" onSubmit={manejarDescubrir}>
-            {estado.usaYoutubeApi ? (
+        <nav className="sidebar-nav" aria-label="Menú principal">
+          <button
+            type="button"
+            className={`nav-btn ${vista === 'inicio' ? 'nav-btn--active' : ''}`}
+            onClick={() => setVista('inicio')}
+          >
+            Inicio · Para vos
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${vista === 'favoritos' ? 'nav-btn--active' : ''}`}
+            onClick={() => setVista('favoritos')}
+          >
+            <span>Me gustaron</span>
+            <span className="nav-count">{estado.favoritos?.length ?? 0}</span>
+          </button>
+          <button
+            type="button"
+            className="nav-btn"
+            onClick={() => setMostrarAgregar((v) => !v)}
+          >
+            + Agregar link de YouTube
+          </button>
+        </nav>
+
+        <TasteProfile
+          afinidad={estado.afinidad}
+          artistasFavoritos={estado.artistasFavoritos}
+        />
+
+        {!verVideo && actual ? (
+          <div className="mini-player-dock">
+            <div className="mini-player-label">Video en reproducción</div>
+            <YouTubePlayer
+              ref={playerRef}
+              youtubeId={actual.youtubeId}
+              onEnded={() => manejarVoto('SKIP')}
+              onPlayingChange={setReproduciendo}
+              onProgress={handleProgress}
+            />
+          </div>
+        ) : null}
+      </aside>
+
+      <main className="main-stage">
+        {ambientThumb ? (
+          <div
+            className="ambient-glow"
+            style={{ backgroundImage: `url(${ambientThumb})` }}
+            aria-hidden="true"
+          />
+        ) : null}
+
+        <div className="main-content">
+          <header className="topbar">
+            <form className="search-bar" onSubmit={manejarDescubrir}>
               <input
                 type="search"
-                className="discover-input"
-                placeholder="Buscar tema en YouTube (ej. Porsche GT3, synthwave)..."
+                className="search-input"
+                placeholder={
+                  estado.usaYoutubeApi
+                    ? 'Buscar artista o tema en YouTube (ej. Kordhell, DVRST)...'
+                    : 'Tocá "Descubrir para vos" para traer más temas...'
+                }
                 value={consulta}
                 onChange={(e) => setConsulta(e.target.value)}
               />
-            ) : null}
-            <button type="submit" className="btn-discover" disabled={descubriendo}>
-              {descubriendo ? 'Buscando...' : 'Descubrir nuevos'}
-            </button>
-          </form>
+              <button type="submit" className="btn-spotify" disabled={descubriendo}>
+                {descubriendo ? 'Buscando...' : 'Descubrir para vos'}
+              </button>
+            </form>
 
-          <div className="topbar-actions">
-            <button
-              type="button"
-              className={`btn-secondary ${modoCine ? 'btn-active-outline' : ''}`}
-              onClick={() => setModoCine((v) => !v)}
-              title="Alternar modo enfoque (tecla F)"
-            >
-              {modoCine ? 'Ver paneles' : 'Modo enfoque'}
-            </button>
+            <div className="topbar-right">
+              {auth.autenticado ? (
+                <div className="user-pill">
+                  {auth.avatarUrl ? (
+                    <img src={auth.avatarUrl} alt="" className="user-avatar" />
+                  ) : null}
+                  <span>{auth.nombre}</span>
+                  <button type="button" className="btn-ghost" onClick={manejarLogout}>
+                    Salir
+                  </button>
+                </div>
+              ) : auth.oauthHabilitado ? (
+                <a className="btn-oauth" href={`${API_BASE}/oauth2/authorization/google`}>
+                  Entrar con Google
+                </a>
+              ) : (
+                <span className="session-badge">{auth.nombre}</span>
+              )}
+            </div>
+          </header>
 
-            <AddTrackForm onAgregar={manejarAgregar} />
+          {mostrarAgregar ? (
+            <div className="add-drawer">
+              <AddTrackForm
+                onAgregar={manejarAgregar}
+                onCerrar={() => setMostrarAgregar(false)}
+              />
+            </div>
+          ) : null}
 
-            {auth.autenticado ? (
-              <div className="user-pill">
-                {auth.avatarUrl ? (
-                  <img src={auth.avatarUrl} alt="" className="user-avatar" />
-                ) : null}
-                <span>{auth.nombre}</span>
-                <button type="button" className="btn-ghost" onClick={manejarLogout}>
-                  Salir
-                </button>
-              </div>
-            ) : auth.oauthHabilitado ? (
-              <a className="btn-oauth" href={`${API_BASE}/oauth2/authorization/google`}>
-                Entrar con Google
-              </a>
-            ) : (
-              <span
-                className="session-badge"
-                title="Tus gustos se guardan en la base local. Cargá GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET para activar login con Google."
-              >
-                {auth.nombre}
-              </span>
-            )}
-          </div>
-        </header>
+          {aviso ? <div className="alert-info">{aviso}</div> : null}
+          {error ? <div className="alert-error">{error}</div> : null}
 
-        <CategoryFilter
-          activa={categoria}
-          afinidad={estado.afinidad}
-          onSelect={cambiarCategoria}
-        />
-
-        {aviso ? <div className="alert-info">{aviso}</div> : null}
-        {error ? <div className="alert-error">{error}</div> : null}
-
-        <main className={`main-grid ${modoCine ? 'main-grid--cinema' : ''}`}>
-          <section className="bento-card stage-panel">
-            {cargando && !actual ? (
-              <div className="player-placeholder">Cargando recomendaciones...</div>
-            ) : actual ? (
-              <>
+          {verVideo && actual ? (
+            <section className="hero-video-section">
+              <div className="hero-video-box">
                 <YouTubePlayer
+                  ref={playerRef}
                   youtubeId={actual.youtubeId}
                   onEnded={() => manejarVoto('SKIP')}
+                  onPlayingChange={setReproduciendo}
+                  onProgress={handleProgress}
                 />
-
-                <div className="now-playing">
-                  <div className="now-playing-meta">
-                    <div className="badges">
-                      <span className="badge">
-                        {ETIQUETA_CAT[actual.categoria] || actual.categoria}
-                      </span>
-                      <span className="badge badge-muted">{actual.etiqueta}</span>
-                    </div>
-                    <h2>{actual.titulo}</h2>
-                    <p className="channel-name">
-                      {actual.canal} ·{' '}
-                      <a
-                        href={`https://www.youtube.com/watch?v=${actual.youtubeId}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Abrir en YouTube
-                      </a>
-                    </p>
-                  </div>
-
-                  <div className="controls-row">
-                    <div className="controls">
-                      <button
-                        type="button"
-                        className="btn-like"
-                        disabled={procesandoVoto}
-                        onClick={() => manejarVoto('LIKE')}
-                      >
-                        Me gusta (+2)
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-skip"
-                        disabled={procesandoVoto}
-                        onClick={() => manejarVoto('SKIP')}
-                      >
-                        Siguiente
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-dislike"
-                        disabled={procesandoVoto}
-                        onClick={() => manejarVoto('DISLIKE')}
-                      >
-                        No es lo mío
-                      </button>
-                    </div>
-                    <span className="shortcuts-hint">
-                      Atajos: <kbd>L</kbd> me gusta · <kbd>N</kbd> siguiente · <kbd>F</kbd> enfoque
-                    </span>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="player-placeholder">
-                No quedaron videos disponibles en esta vista. Tocá &ldquo;Descubrir nuevos&rdquo; o cambiá de categoría.
               </div>
+              <div className="hero-info">
+                <span className="hero-kicker">SONANDO AHORA</span>
+                <h2>{actual.titulo}</h2>
+                <p className="hero-artist">{actual.artista}</p>
+                <div className="hero-actions">
+                  <button
+                    type="button"
+                    className="btn-spotify"
+                    disabled={procesandoVoto}
+                    onClick={() => manejarVoto('LIKE')}
+                  >
+                    ♥ Me gusta
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-dark"
+                    disabled={procesandoVoto}
+                    onClick={() => manejarVoto('SKIP')}
+                  >
+                    Siguiente
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-outline-danger"
+                    disabled={procesandoVoto}
+                    onClick={() => manejarVoto('DISLIKE')}
+                  >
+                    No es lo mío
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          <section className="catalog-section">
+            <div className="section-head">
+              <h3>
+                {vista === 'favoritos'
+                  ? 'Tus canciones favoritas'
+                  : 'Recomendado según tus gustos'}
+              </h3>
+              <span className="section-count">{listaVisible.length} temas</span>
+            </div>
+
+            {vista === 'inicio' ? (
+              <CategoryFilter
+                activa={categoria}
+                afinidad={estado.afinidad}
+                onSelect={cambiarCategoria}
+              />
+            ) : null}
+
+            {cargando && !actual ? (
+              <div className="empty-grid">Cargando tu música...</div>
+            ) : (
+              <TrackGrid
+                tracks={listaVisible}
+                actualId={actual?.id}
+                favoritosIds={favoritosIds}
+                onElegir={(id) => cargarEstado(categoria, id)}
+                onLike={(id) => manejarVoto('LIKE', id)}
+              />
             )}
           </section>
+        </div>
+      </main>
 
-          {!modoCine ? (
-            <aside className="sidebar-bento">
-              <TasteProfile
-                afinidad={estado.afinidad}
-                totalCatalogo={estado.totalCatalogo}
-              />
-              <QueueBento
-                cola={estado.cola}
-                favoritos={estado.favoritos}
-                actualId={actual?.id}
-                onElegir={(id) => cargarEstado(categoria, id)}
-              />
-            </aside>
-          ) : null}
-        </main>
-      </div>
+      <PlayerBar
+        actual={actual}
+        reproduciendo={reproduciendo}
+        progreso={progreso}
+        verVideo={verVideo}
+        procesando={procesandoVoto}
+        onTogglePlay={() => playerRef.current?.togglePlay()}
+        onSeek={(seg) => playerRef.current?.seekTo(seg)}
+        onVoto={(tipo) => manejarVoto(tipo)}
+        onToggleVideo={() => setVerVideo((v) => !v)}
+      />
     </div>
   );
 }

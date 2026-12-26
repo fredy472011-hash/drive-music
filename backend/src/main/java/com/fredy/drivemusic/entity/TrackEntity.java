@@ -25,6 +25,9 @@ public class TrackEntity {
     private String titulo;
 
     @Column(nullable = false, length = 120)
+    private String artista;
+
+    @Column(nullable = false, length = 120)
     private String canal;
 
     @Enumerated(EnumType.STRING)
@@ -50,6 +53,7 @@ public class TrackEntity {
             String id,
             String youtubeId,
             String titulo,
+            String artista,
             String canal,
             Categoria categoria,
             String etiqueta,
@@ -58,6 +62,7 @@ public class TrackEntity {
         this.id = id;
         this.youtubeId = youtubeId;
         this.titulo = titulo;
+        this.artista = artista;
         this.canal = canal;
         this.categoria = categoria;
         this.etiqueta = etiqueta;
@@ -76,6 +81,10 @@ public class TrackEntity {
 
     public String getTitulo() {
         return titulo;
+    }
+
+    public String getArtista() {
+        return artista;
     }
 
     public String getCanal() {

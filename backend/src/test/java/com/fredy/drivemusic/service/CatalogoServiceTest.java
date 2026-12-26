@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:drivemusic_test;DB_CLOSE_DELAY=-1",
@@ -26,16 +27,18 @@ class CatalogoServiceTest {
     private CatalogoService service;
 
     @Test
-    void likeSubeAfinidadDeSuCategoriaYGuardaFavorito() {
+    void likeSubeAfinidadDeSubgeneroYGuardaArtistaFavorito() {
         EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
         assertNotNull(inicial.actual());
 
         String idActual = inicial.actual().id();
+        String artista = inicial.actual().artista();
         Categoria catActual = inicial.actual().categoria();
 
         EstadoRecomendacion siguiente = service.registrarVoto("test-user", idActual, TipoVoto.LIKE, null);
 
         assertEquals(2, siguiente.afinidad().get(catActual));
+        assertTrue(siguiente.artistasFavoritos().contains(artista));
         assertFalse(siguiente.favoritos().isEmpty());
         assertNotEquals(idActual, siguiente.actual().id());
     }
@@ -52,9 +55,9 @@ class CatalogoServiceTest {
 
     @Test
     void extraeYoutubeIdDeDistintosFormatos() {
-        assertEquals("9j3mEUh7QV4", CatalogoService.extraerYoutubeId("https://www.youtube.com/watch?v=9j3mEUh7QV4"));
-        assertEquals("4xDzrJKXOOY", CatalogoService.extraerYoutubeId("https://youtu.be/4xDzrJKXOOY?si=abc"));
-        assertEquals("vv-yqq2pwOo", CatalogoService.extraerYoutubeId("vv-yqq2pwOo"));
+        assertEquals("Rj4RfirEoQQ", CatalogoService.extraerYoutubeId("https://www.youtube.com/watch?v=Rj4RfirEoQQ"));
+        assertEquals("ao4RCon11eY", CatalogoService.extraerYoutubeId("https://youtu.be/ao4RCon11eY?si=abc"));
+        assertEquals("317RHaFF7Xk", CatalogoService.extraerYoutubeId("317RHaFF7Xk"));
         assertThrows(IllegalArgumentException.class, () -> CatalogoService.extraerYoutubeId("https://google.com"));
     }
 }

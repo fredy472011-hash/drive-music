@@ -1,24 +1,21 @@
 const ITEMS = [
-  { id: 'AUTOS', label: 'Autos', color: '#f59e0b' },
-  { id: 'MUSICA', label: 'Música', color: '#3b82f6' },
-  { id: 'AUTOSUPERACION', label: 'Autosuperación', color: '#10b981' },
+  { id: 'DRIFT_PHONK', label: 'Drift Phonk' },
+  { id: 'PHONK_HOUSE', label: 'Phonk House' },
+  { id: 'DARK_PHONK', label: 'Dark Phonk' },
+  { id: 'SYNTH_PHONK', label: 'Synthwave' },
 ];
 
-export default function TasteProfile({ afinidad, totalCatalogo }) {
+export default function TasteProfile({ afinidad, artistasFavoritos }) {
   const valores = ITEMS.map((item) => Math.max(0, afinidad?.[item.id] ?? 0));
-  const maxVal = Math.max(6, ...valores);
+  const maxVal = Math.max(4, ...valores);
 
   return (
-    <section className="bento-card taste-card" aria-label="Perfil de gustos">
-      <div className="panel-header">
-        <h3>Tu radar de gustos</h3>
-        <span className="queue-count">{totalCatalogo || 0} videos</span>
-      </div>
-
+    <div className="sidebar-taste">
+      <div className="sidebar-section-title">Tus gustos</div>
       <div className="taste-bars">
         {ITEMS.map((item) => {
           const score = afinidad?.[item.id] ?? 0;
-          const pct = Math.max(6, Math.min(100, Math.round((Math.max(0, score) / maxVal) * 100)));
+          const pct = Math.max(4, Math.min(100, Math.round((Math.max(0, score) / maxVal) * 100)));
 
           return (
             <div key={item.id} className="taste-row">
@@ -27,15 +24,25 @@ export default function TasteProfile({ afinidad, totalCatalogo }) {
                 <span className="taste-score">{score > 0 ? `+${score}` : score}</span>
               </div>
               <div className="taste-track">
-                <div
-                  className="taste-fill"
-                  style={{ width: `${pct}%`, backgroundColor: item.color }}
-                />
+                <div className="taste-fill" style={{ width: `${pct}%` }} />
               </div>
             </div>
           );
         })}
       </div>
-    </section>
+
+      {artistasFavoritos && artistasFavoritos.length > 0 ? (
+        <div className="fav-artists">
+          <div className="sidebar-section-title">Artistas que te gustan</div>
+          <div className="artist-tags">
+            {artistasFavoritos.map((art) => (
+              <span key={art} className="artist-tag">
+                {art}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

@@ -23,14 +23,17 @@ public class UsuarioPerfilEntity {
     @Column(name = "avatar_url", length = 400)
     private String avatarUrl;
 
-    @Column(name = "afinidad_autos", nullable = false)
-    private int afinidadAutos;
+    @Column(name = "afinidad_drift", nullable = false)
+    private int afinidadDrift;
 
-    @Column(name = "afinidad_musica", nullable = false)
-    private int afinidadMusica;
+    @Column(name = "afinidad_house", nullable = false)
+    private int afinidadHouse;
 
-    @Column(name = "afinidad_autosuperacion", nullable = false)
-    private int afinidadAutosuperacion;
+    @Column(name = "afinidad_dark", nullable = false)
+    private int afinidadDark;
+
+    @Column(name = "afinidad_synth", nullable = false)
+    private int afinidadSynth;
 
     protected UsuarioPerfilEntity() {
     }
@@ -44,17 +47,19 @@ public class UsuarioPerfilEntity {
 
     public int obtenerAfinidad(Categoria categoria) {
         return switch (categoria) {
-            case AUTOS -> afinidadAutos;
-            case MUSICA -> afinidadMusica;
-            case AUTOSUPERACION -> afinidadAutosuperacion;
+            case DRIFT_PHONK -> afinidadDrift;
+            case PHONK_HOUSE -> afinidadHouse;
+            case DARK_PHONK -> afinidadDark;
+            case SYNTH_PHONK -> afinidadSynth;
         };
     }
 
     public void ajustarAfinidad(Categoria categoria, int delta) {
         switch (categoria) {
-            case AUTOS -> afinidadAutos = limitar(afinidadAutos + delta);
-            case MUSICA -> afinidadMusica = limitar(afinidadMusica + delta);
-            case AUTOSUPERACION -> afinidadAutosuperacion = limitar(afinidadAutosuperacion + delta);
+            case DRIFT_PHONK -> afinidadDrift = limitar(afinidadDrift + delta);
+            case PHONK_HOUSE -> afinidadHouse = limitar(afinidadHouse + delta);
+            case DARK_PHONK -> afinidadDark = limitar(afinidadDark + delta);
+            case SYNTH_PHONK -> afinidadSynth = limitar(afinidadSynth + delta);
         }
     }
 
@@ -88,17 +93,5 @@ public class UsuarioPerfilEntity {
 
     public void setAvatarUrl(String avatarUrl) {
         this.avatarUrl = avatarUrl;
-    }
-
-    public int getAfinidadAutos() {
-        return afinidadAutos;
-    }
-
-    public int getAfinidadMusica() {
-        return afinidadMusica;
-    }
-
-    public int getAfinidadAutosuperacion() {
-        return afinidadAutosuperacion;
     }
 }

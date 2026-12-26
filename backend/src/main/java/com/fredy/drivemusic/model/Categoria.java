@@ -1,7 +1,8 @@
 package com.fredy.drivemusic.model;
 
 public enum Categoria {
-    AUTOS,
-    MUSICA,
-    AUTOSUPERACION
+    DRIFT_PHONK,
+    PHONK_HOUSE,
+    DARK_PHONK,
+    SYNTH_PHONK
 }

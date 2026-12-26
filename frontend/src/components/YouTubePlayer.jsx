@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
 
 let ytApiPromise = null;
 
@@ -26,16 +26,47 @@ function cargarYouTubeAPI() {
   return ytApiPromise;
 }
 
-export default function YouTubePlayer({ youtubeId, onEnded }) {
+const YouTubePlayer = forwardRef(function YouTubePlayer(
+  { youtubeId, onEnded, onPlayingChange, onProgress },
+  ref
+) {
   const containerRef = useRef(null);
   const playerRef = useRef(null);
   const playerReadyRef = useRef(false);
   const latestVideoIdRef = useRef(youtubeId);
   const onEndedRef = useRef(onEnded);
+  const onPlayingChangeRef = useRef(onPlayingChange);
+  const onProgressRef = useRef(onProgress);
 
   useEffect(() => {
     onEndedRef.current = onEnded;
   }, [onEnded]);
+
+  useEffect(() => {
+    onPlayingChangeRef.current = onPlayingChange;
+  }, [onPlayingChange]);
+
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  useImperativeHandle(ref, () => ({
+    togglePlay() {
+      const p = playerRef.current;
+      if (!p || !playerReadyRef.current || typeof p.getPlayerState !== 'function') return;
+      const state = p.getPlayerState();
+      if (state === 1) {
+        p.pauseVideo();
+      } else {
+        p.playVideo();
+      }
+    },
+    seekTo(seconds) {
+      const p = playerRef.current;
+      if (!p || !playerReadyRef.current || typeof p.seekTo !== 'function') return;
+      p.seekTo(seconds, true);
+    },
+  }));
 
   useEffect(() => {
     latestVideoIdRef.current = youtubeId;
@@ -45,6 +76,8 @@ export default function YouTubePlayer({ youtubeId, onEnded }) {
 
     if (playerRef.current && playerReadyRef.current && typeof playerRef.current.cueVideoById === 'function') {
       playerRef.current.cueVideoById(youtubeId);
+      if (typeof onPlayingChangeRef.current === 'function') onPlayingChangeRef.current(false);
+      if (typeof onProgressRef.current === 'function') onProgressRef.current(0, 0);
       return;
     }
 
@@ -74,6 +107,9 @@ export default function YouTubePlayer({ youtubeId, onEnded }) {
             }
           },
           onStateChange: (event) => {
+            if (typeof onPlayingChangeRef.current === 'function') {
+              onPlayingChangeRef.current(event.data === YT.PlayerState.PLAYING);
+            }
             if (event.data === YT.PlayerState.ENDED && typeof onEndedRef.current === 'function') {
               onEndedRef.current();
             }
@@ -86,6 +122,19 @@ export default function YouTubePlayer({ youtubeId, onEnded }) {
       cancelado = true;
     };
   }, [youtubeId]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const p = playerRef.current;
+      if (!p || !playerReadyRef.current || typeof p.getCurrentTime !== 'function') return;
+      if (typeof onProgressRef.current === 'function') {
+        const current = p.getCurrentTime() || 0;
+        const duration = p.getDuration() || 0;
+        onProgressRef.current(current, duration);
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -102,4 +151,6 @@ export default function YouTubePlayer({ youtubeId, onEnded }) {
       <div ref={containerRef} className="player-mount" />
     </div>
   );
-}
+});
+
+export default YouTubePlayer;

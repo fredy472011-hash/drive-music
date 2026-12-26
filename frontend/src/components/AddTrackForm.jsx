@@ -1,9 +1,8 @@
 import { useState } from 'react';
 
-export default function AddTrackForm({ onAgregar }) {
-  const [abierto, setAbierto] = useState(false);
+export default function AddTrackForm({ onAgregar, onCerrar }) {
   const [urlYoutube, setUrlYoutube] = useState('');
-  const [categoria, setCategoria] = useState('AUTOS');
+  const [categoria, setCategoria] = useState('DRIFT_PHONK');
   const [etiqueta, setEtiqueta] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
@@ -18,34 +17,28 @@ export default function AddTrackForm({ onAgregar }) {
       await onAgregar({ urlYoutube, categoria, etiqueta });
       setUrlYoutube('');
       setEtiqueta('');
-      setAbierto(false);
+      if (onCerrar) onCerrar();
     } catch (err) {
-      setError(err.message || 'No se pudo agregar el video');
+      setError(err.message || 'No se pudo agregar el tema');
     } finally {
       setEnviando(false);
     }
   }
 
-  if (!abierto) {
-    return (
-      <button type="button" className="btn-secondary" onClick={() => setAbierto(true)}>
-        + Agregar video de YouTube
-      </button>
-    );
-  }
-
   return (
     <form className="add-form" onSubmit={manejarSubmit}>
       <div className="add-form-header">
-        <strong>Sumar video a tu catálogo</strong>
-        <button type="button" className="btn-ghost" onClick={() => setAbierto(false)}>
-          Cerrar
-        </button>
+        <strong>Agregar canción de YouTube</strong>
+        {onCerrar ? (
+          <button type="button" className="btn-ghost" onClick={onCerrar}>
+            Cerrar
+          </button>
+        ) : null}
       </div>
 
       <input
         type="text"
-        placeholder="Pegá enlace o ID de YouTube (ej. https://youtu.be/...)"
+        placeholder="Pegá el enlace o ID de YouTube (ej. https://youtu.be/...)"
         value={urlYoutube}
         onChange={(e) => setUrlYoutube(e.target.value)}
         required
@@ -53,14 +46,15 @@ export default function AddTrackForm({ onAgregar }) {
 
       <div className="add-form-row">
         <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
-          <option value="AUTOS">Autos</option>
-          <option value="MUSICA">Música</option>
-          <option value="AUTOSUPERACION">Autosuperación</option>
+          <option value="DRIFT_PHONK">Drift Phonk</option>
+          <option value="PHONK_HOUSE">Phonk House</option>
+          <option value="DARK_PHONK">Dark Phonk</option>
+          <option value="SYNTH_PHONK">Synthwave</option>
         </select>
 
         <input
           type="text"
-          placeholder="Etiqueta corta (opcional)"
+          placeholder="Etiqueta (opcional)"
           value={etiqueta}
           onChange={(e) => setEtiqueta(e.target.value)}
           maxLength={32}

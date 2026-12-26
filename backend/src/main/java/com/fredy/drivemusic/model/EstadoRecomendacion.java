@@ -8,6 +8,7 @@ public record EstadoRecomendacion(
         List<Track> cola,
         List<Track> favoritos,
         Map<Categoria, Integer> afinidad,
+        List<String> artistasFavoritos,
         int totalCatalogo,
         boolean usaYoutubeApi
 ) {}
