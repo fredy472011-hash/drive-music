@@ -27,7 +27,18 @@ function cargarYouTubeAPI() {
 }
 
 const YouTubePlayer = forwardRef(function YouTubePlayer(
-  { youtubeId, autoPlay = false, volumen = 80, silenciado = false, onEnded, onPlayingChange, onProgress },
+  {
+    youtubeId,
+    autoPlay = false,
+    volumen = 80,
+    silenciado = false,
+    puedeAnterior = false,
+    onAnterior,
+    onSiguiente,
+    onEnded,
+    onPlayingChange,
+    onProgress,
+  },
   ref
 ) {
   const containerRef = useRef(null);
@@ -176,6 +187,28 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
   return (
     <div className="player-frame">
       <div ref={containerRef} className="player-mount" />
+      {onAnterior && puedeAnterior ? (
+        <button
+          type="button"
+          className="video-nav-btn video-nav-prev"
+          onClick={onAnterior}
+          title="Canción anterior"
+          aria-label="Canción anterior"
+        >
+          ⏮
+        </button>
+      ) : null}
+      {onSiguiente ? (
+        <button
+          type="button"
+          className="video-nav-btn video-nav-next"
+          onClick={onSiguiente}
+          title="Siguiente canción"
+          aria-label="Siguiente canción"
+        >
+          ⏭
+        </button>
+      ) : null}
     </div>
   );
 });

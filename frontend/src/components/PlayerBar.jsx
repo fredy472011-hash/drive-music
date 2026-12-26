@@ -14,7 +14,9 @@ export default function PlayerBar({
   silenciado,
   verVideo,
   procesando,
+  puedeAnterior,
   onTogglePlay,
+  onAnterior,
   onSeek,
   onVolumenChange,
   onToggleMute,
@@ -73,6 +75,16 @@ export default function PlayerBar({
 
       <div className="pb-center">
         <div className="pb-controls">
+          <button
+            type="button"
+            className="pb-next-btn"
+            disabled={!puedeAnterior || procesando}
+            onClick={onAnterior}
+            title="Canción anterior"
+            aria-label="Canción anterior"
+          >
+            ⏮
+          </button>
           <button
             type="button"
             className="pb-play-btn"

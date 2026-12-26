@@ -42,6 +42,7 @@ export default function App() {
   const [autoPlay, setAutoPlay] = useState(false);
   const [volumen, setVolumen] = useState(80);
   const [silenciado, setSilenciado] = useState(false);
+  const [historialIds, setHistorialIds] = useState([]);
   const [progreso, setProgreso] = useState({ current: 0, duration: 0 });
   const [consulta, setConsulta] = useState('');
   const [aviso, setAviso] = useState('');
@@ -93,8 +94,12 @@ export default function App() {
       setError('');
       setAviso('');
       try {
-        if (tipo === 'SKIP' || (tipo === 'DISLIKE' && targetId === estado.actual?.id)) {
+        const cambiaCancion = tipo === 'SKIP' || (tipo === 'DISLIKE' && targetId === estado.actual?.id);
+        if (cambiaCancion && estado.actual?.id) {
           setAutoPlay(true);
+          if (tipo === 'SKIP') {
+            setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
+          }
         }
         const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
         setEstado(nuevoEstado);
@@ -120,6 +125,14 @@ export default function App() {
     },
     [estado.actual, procesandoVoto, categoria]
   );
+
+  const manejarAnterior = useCallback(() => {
+    if (historialIds.length === 0) return;
+    const prevId = historialIds[historialIds.length - 1];
+    setHistorialIds((prev) => prev.slice(0, -1));
+    setAutoPlay(true);
+    cargarEstado(categoria, prevId);
+  }, [historialIds, categoria, cargarEstado]);
 
   function cambiarCategoria(nuevaCat) {
     setVista('inicio');
@@ -316,6 +329,9 @@ export default function App() {
                   autoPlay={autoPlay}
                   volumen={volumen}
                   silenciado={silenciado}
+                  puedeAnterior={historialIds.length > 0}
+                  onAnterior={manejarAnterior}
+                  onSiguiente={() => manejarVoto('SKIP')}
                   onEnded={() => manejarVoto('SKIP', null, true)}
                   onPlayingChange={setReproduciendo}
                   onProgress={handleProgress}
@@ -381,6 +397,9 @@ export default function App() {
                 actualId={actual?.id}
                 favoritosIds={favoritosIds}
                 onElegir={(id) => {
+                  if (actual?.id && actual.id !== id) {
+                    setHistorialIds((prev) => [...prev.slice(-19), actual.id]);
+                  }
                   setAutoPlay(true);
                   cargarEstado(categoria, id);
                 }}
@@ -399,7 +418,9 @@ export default function App() {
         silenciado={silenciado}
         verVideo={verVideo}
         procesando={procesandoVoto}
+        puedeAnterior={historialIds.length > 0}
         onTogglePlay={() => playerRef.current?.togglePlay()}
+        onAnterior={manejarAnterior}
         onSeek={(seg) => playerRef.current?.seekTo(seg)}
         onVolumenChange={(v) => {
           setSilenciado(false);
