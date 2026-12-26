@@ -483,10 +483,19 @@ public class CatalogoService {
     }
 
     private List<Track> extraerFavoritos(List<TrackEntity> todos, Set<String> favoritosIds, Set<String> bloqueados) {
-        return todos.stream()
-                .filter(t -> favoritosIds.contains(t.getId()) && !bloqueados.contains(t.getId()))
-                .map(this::toDto)
-                .toList();
+        Map<String, TrackEntity> porId = new HashMap<>();
+        for (TrackEntity t : todos) {
+            porId.put(t.getId(), t);
+        }
+        List<Track> resultado = new ArrayList<>();
+        for (String id : favoritosIds) {
+            if (bloqueados.contains(id)) continue;
+            TrackEntity entity = porId.get(id);
+            if (entity != null) {
+                resultado.add(toDto(entity));
+            }
+        }
+        return resultado;
     }
 
     private List<YouTubeDiscoveryService.ArtistaSemilla> extraerSemillasRecientes(

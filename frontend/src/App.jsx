@@ -425,6 +425,64 @@ export default function App() {
           artistasFavoritos={estado.artistasFavoritos}
         />
 
+        <div className="sidebar-favs" aria-label="Tus canciones favoritas">
+          <div className="sidebar-favs-head">
+            <span className="sidebar-section-title">Tus Me gusta</span>
+            {estado.favoritos?.length > 0 ? (
+              <button
+                type="button"
+                className="sidebar-favs-more"
+                onClick={() => setVista('favoritos')}
+              >
+                Ver todo
+              </button>
+            ) : null}
+          </div>
+
+          {!estado.favoritos || estado.favoritos.length === 0 ? (
+            <p className="sidebar-favs-empty">Tus canciones con ♥ aparecerán acá.</p>
+          ) : (
+            <div className="sidebar-favs-list">
+              {estado.favoritos.map((fav) => {
+                const esFavActual = fav.id === actual?.id;
+                return (
+                  <div
+                    key={fav.id}
+                    className={`sidebar-fav-item ${esFavActual ? 'sidebar-fav-item--active' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="sidebar-fav-play"
+                      onClick={() => elegirCancion(fav.id)}
+                      title={`Reproducir ${fav.titulo}`}
+                    >
+                      <img
+                        src={`https://i.ytimg.com/vi/${fav.youtubeId}/mqdefault.jpg`}
+                        alt=""
+                        className="sidebar-fav-thumb"
+                        loading="lazy"
+                      />
+                      <span className="sidebar-fav-meta">
+                        <span className="sidebar-fav-title">{fav.titulo}</span>
+                        <span className="sidebar-fav-artist">{fav.artista}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-heart icon-heart--active sidebar-fav-heart"
+                      onClick={() => manejarToggleLike(fav.id)}
+                      title="Quitar de tus Me gusta"
+                      aria-label={`Quitar ${fav.titulo} de tus Me gusta`}
+                    >
+                      ♥
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {!verVideo && actual ? (
           <div className="mini-player-dock">
             <div className="mini-player-label">Video en reproducción</div>
@@ -661,6 +719,42 @@ export default function App() {
                     No es lo mío
                   </button>
                 </div>
+              </div>
+            </section>
+          ) : null}
+
+          {vista === 'inicio' && !busquedaActiva && estado.favoritos?.length > 0 ? (
+            <section className="mobile-favs-section" aria-label="Tus Me gusta">
+              <div className="mobile-favs-head">
+                <span className="mobile-favs-title">♥ Tus Me gusta</span>
+                <button
+                  type="button"
+                  className="sidebar-favs-more"
+                  onClick={() => setVista('favoritos')}
+                >
+                  Ver todos ({estado.favoritos.length})
+                </button>
+              </div>
+              <div className="mobile-favs-strip">
+                {estado.favoritos.map((fav) => (
+                  <button
+                    key={fav.id}
+                    type="button"
+                    className={`mobile-fav-pill ${fav.id === actual?.id ? 'mobile-fav-pill--active' : ''}`}
+                    onClick={() => elegirCancion(fav.id)}
+                  >
+                    <img
+                      src={`https://i.ytimg.com/vi/${fav.youtubeId}/mqdefault.jpg`}
+                      alt=""
+                      className="mobile-fav-thumb"
+                      loading="lazy"
+                    />
+                    <span className="sidebar-fav-meta">
+                      <span className="sidebar-fav-title">{fav.titulo}</span>
+                      <span className="sidebar-fav-artist">{fav.artista}</span>
+                    </span>
+                  </button>
+                ))}
               </div>
             </section>
           ) : null}
