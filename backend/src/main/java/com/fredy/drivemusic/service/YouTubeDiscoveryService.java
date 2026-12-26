@@ -156,10 +156,10 @@ public class YouTubeDiscoveryService {
             List<TrackEntity> lista = new ArrayList<>();
             for (SearchItem item : resp.items()) {
                 if (item.id() == null || item.id().videoId() == null || item.snippet() == null) continue;
-                String titulo = item.snippet().title();
+                String titulo = limpiarHtml(item.snippet().title());
                 if (titulo.toLowerCase().contains("#shorts")) continue;
 
-                String canal = item.snippet().channelTitle();
+                String canal = limpiarHtml(item.snippet().channelTitle());
                 String artista = extraerArtistaDeTitulo(titulo, canal);
                 lista.add(new TrackEntity(
                         "yt-" + UUID.randomUUID().toString().substring(0, 8),
@@ -262,6 +262,16 @@ public class YouTubeDiscoveryService {
     private String limitarTexto(String texto, int max) {
         if (texto == null) return "";
         return texto.length() <= max ? texto : texto.substring(0, max - 3) + "...";
+    }
+
+    static String limpiarHtml(String texto) {
+        if (texto == null) return "";
+        return texto
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">");
     }
 
     private record DeezerArtistSearch(List<DeezerArtist> data) {}

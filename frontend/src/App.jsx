@@ -39,6 +39,9 @@ export default function App() {
   const [verVideo, setVerVideo] = useState(true);
   const [mostrarAgregar, setMostrarAgregar] = useState(false);
   const [reproduciendo, setReproduciendo] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [volumen, setVolumen] = useState(80);
+  const [silenciado, setSilenciado] = useState(false);
   const [progreso, setProgreso] = useState({ current: 0, duration: 0 });
   const [consulta, setConsulta] = useState('');
   const [aviso, setAviso] = useState('');
@@ -83,15 +86,32 @@ export default function App() {
   }, []);
 
   const manejarVoto = useCallback(
-    async (tipo, trackIdOpcional) => {
+    async (tipo, trackIdOpcional, esFinDeCancion = false) => {
       const targetId = trackIdOpcional || estado.actual?.id;
       if (!targetId || procesandoVoto) return;
       setProcesandoVoto(true);
       setError('');
       setAviso('');
       try {
+        if (tipo === 'SKIP' || (tipo === 'DISLIKE' && targetId === estado.actual?.id)) {
+          setAutoPlay(true);
+        }
         const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
         setEstado(nuevoEstado);
+
+        // Al terminar una canción automáticamente, suma música nueva en segundo plano si hace falta
+        if (esFinDeCancion && nuevoEstado.cola.length < 25) {
+          descubrirVideos(categoria, '')
+            .then((res) => {
+              if (res?.nuevosAgregados > 0 && res.estado) {
+                setEstado((prev) => ({
+                  ...res.estado,
+                  actual: prev.actual,
+                }));
+              }
+            })
+            .catch(() => {});
+        }
       } catch (err) {
         setError(err.message || 'No se pudo registrar el voto');
       } finally {
@@ -215,7 +235,10 @@ export default function App() {
             <YouTubePlayer
               ref={playerRef}
               youtubeId={actual.youtubeId}
-              onEnded={() => manejarVoto('SKIP')}
+              autoPlay={autoPlay}
+              volumen={volumen}
+              silenciado={silenciado}
+              onEnded={() => manejarVoto('SKIP', null, true)}
               onPlayingChange={setReproduciendo}
               onProgress={handleProgress}
             />
@@ -290,7 +313,10 @@ export default function App() {
                 <YouTubePlayer
                   ref={playerRef}
                   youtubeId={actual.youtubeId}
-                  onEnded={() => manejarVoto('SKIP')}
+                  autoPlay={autoPlay}
+                  volumen={volumen}
+                  silenciado={silenciado}
+                  onEnded={() => manejarVoto('SKIP', null, true)}
                   onPlayingChange={setReproduciendo}
                   onProgress={handleProgress}
                 />
@@ -354,7 +380,10 @@ export default function App() {
                 tracks={listaVisible}
                 actualId={actual?.id}
                 favoritosIds={favoritosIds}
-                onElegir={(id) => cargarEstado(categoria, id)}
+                onElegir={(id) => {
+                  setAutoPlay(true);
+                  cargarEstado(categoria, id);
+                }}
                 onLike={(id) => manejarVoto('LIKE', id)}
               />
             )}
@@ -366,10 +395,17 @@ export default function App() {
         actual={actual}
         reproduciendo={reproduciendo}
         progreso={progreso}
+        volumen={volumen}
+        silenciado={silenciado}
         verVideo={verVideo}
         procesando={procesandoVoto}
         onTogglePlay={() => playerRef.current?.togglePlay()}
         onSeek={(seg) => playerRef.current?.seekTo(seg)}
+        onVolumenChange={(v) => {
+          setSilenciado(false);
+          setVolumen(v);
+        }}
+        onToggleMute={() => setSilenciado((m) => !m)}
         onVoto={(tipo) => manejarVoto(tipo)}
         onToggleVideo={() => setVerVideo((v) => !v)}
       />

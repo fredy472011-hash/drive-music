@@ -741,6 +741,18 @@ select {
   gap: 10px;
 }
 
+.volume-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.volume-slider {
+  width: 84px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .pb-video-btn {
   padding: 6px 12px;
   border-radius: 999px;

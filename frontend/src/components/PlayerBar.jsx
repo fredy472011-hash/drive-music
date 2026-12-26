@@ -10,10 +10,14 @@ export default function PlayerBar({
   actual,
   reproduciendo,
   progreso,
+  volumen,
+  silenciado,
   verVideo,
   procesando,
   onTogglePlay,
   onSeek,
+  onVolumenChange,
+  onToggleMute,
   onVoto,
   onToggleVideo,
 }) {
@@ -99,6 +103,26 @@ export default function PlayerBar({
       </div>
 
       <div className="pb-right">
+        <div className="volume-box" title="Volumen">
+          <button
+            type="button"
+            className="pb-action"
+            onClick={onToggleMute}
+            aria-label={silenciado ? 'Activar sonido' : 'Silenciar'}
+          >
+            {silenciado || volumen === 0 ? '🔇' : volumen < 50 ? '🔉' : '🔊'}
+          </button>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={silenciado ? 0 : volumen}
+            onChange={(e) => onVolumenChange(Number(e.target.value))}
+            className="volume-slider"
+            aria-label="Control de volumen"
+          />
+        </div>
+
         <button
           type="button"
           className={`pb-video-btn ${verVideo ? 'pb-video-btn--active' : ''}`}

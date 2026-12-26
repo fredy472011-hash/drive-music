@@ -27,13 +27,16 @@ function cargarYouTubeAPI() {
 }
 
 const YouTubePlayer = forwardRef(function YouTubePlayer(
-  { youtubeId, onEnded, onPlayingChange, onProgress },
+  { youtubeId, autoPlay = false, volumen = 80, silenciado = false, onEnded, onPlayingChange, onProgress },
   ref
 ) {
   const containerRef = useRef(null);
   const playerRef = useRef(null);
   const playerReadyRef = useRef(false);
   const latestVideoIdRef = useRef(youtubeId);
+  const autoPlayRef = useRef(autoPlay);
+  const volumenRef = useRef(volumen);
+  const silenciadoRef = useRef(silenciado);
   const onEndedRef = useRef(onEnded);
   const onPlayingChangeRef = useRef(onPlayingChange);
   const onProgressRef = useRef(onProgress);
@@ -49,6 +52,20 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
   useEffect(() => {
     onProgressRef.current = onProgress;
   }, [onProgress]);
+
+  useEffect(() => {
+    autoPlayRef.current = autoPlay;
+  }, [autoPlay]);
+
+  useEffect(() => {
+    volumenRef.current = volumen;
+    silenciadoRef.current = silenciado;
+    const p = playerRef.current;
+    if (!p || !playerReadyRef.current) return;
+    if (typeof p.setVolume === 'function') p.setVolume(volumen);
+    if (silenciado && typeof p.mute === 'function') p.mute();
+    if (!silenciado && typeof p.unMute === 'function') p.unMute();
+  }, [volumen, silenciado]);
 
   useImperativeHandle(ref, () => ({
     togglePlay() {
@@ -74,9 +91,13 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
 
     let cancelado = false;
 
-    if (playerRef.current && playerReadyRef.current && typeof playerRef.current.cueVideoById === 'function') {
-      playerRef.current.cueVideoById(youtubeId);
-      if (typeof onPlayingChangeRef.current === 'function') onPlayingChangeRef.current(false);
+    if (playerRef.current && playerReadyRef.current) {
+      if (autoPlayRef.current && typeof playerRef.current.loadVideoById === 'function') {
+        playerRef.current.loadVideoById(youtubeId);
+      } else if (typeof playerRef.current.cueVideoById === 'function') {
+        playerRef.current.cueVideoById(youtubeId);
+        if (typeof onPlayingChangeRef.current === 'function') onPlayingChangeRef.current(false);
+      }
       if (typeof onProgressRef.current === 'function') onProgressRef.current(0, 0);
       return;
     }
@@ -94,7 +115,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
         width: '100%',
         height: '100%',
         playerVars: {
-          autoplay: 0,
+          autoplay: autoPlayRef.current ? 1 : 0,
           rel: 0,
           modestbranding: 1,
           origin: window.location.origin,
@@ -102,8 +123,14 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
         events: {
           onReady: (event) => {
             playerReadyRef.current = true;
+            event.target.setVolume(volumenRef.current);
+            if (silenciadoRef.current) event.target.mute();
             if (latestVideoIdRef.current && latestVideoIdRef.current !== idInicial) {
-              event.target.cueVideoById(latestVideoIdRef.current);
+              if (autoPlayRef.current) {
+                event.target.loadVideoById(latestVideoIdRef.current);
+              } else {
+                event.target.cueVideoById(latestVideoIdRef.current);
+              }
             }
           },
           onStateChange: (event) => {
