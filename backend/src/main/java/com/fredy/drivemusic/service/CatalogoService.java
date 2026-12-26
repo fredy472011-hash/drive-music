@@ -378,11 +378,11 @@ public class CatalogoService {
         for (InteraccionEntity inter : interacciones) {
             switch (inter.getTipo()) {
                 case DISLIKE -> bloqueados.add(inter.getTrackId());
-                case LIKE -> {
-                    favoritosIds.add(inter.getTrackId());
-                    vistos.add(inter.getTrackId());
-                }
+                case LIKE -> favoritosIds.add(inter.getTrackId());
                 case SKIP -> vistos.add(inter.getTrackId());
+                case UNLIKE -> {
+                    // No se persisten filas UNLIKE; se eliminan las filas LIKE existentes
+                }
             }
         }
 

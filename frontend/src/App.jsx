@@ -90,13 +90,14 @@ export default function App() {
     cargarInicial();
   }, [cargarInicial]);
 
-  const cargarEstado = useCallback(async (cat, actualId) => {
+  const cargarEstado = useCallback(async (cat, actualId, conservarCola = false) => {
     setError('');
     try {
       const data = await obtenerEstado(cat, actualId);
       setEstado((prev) => ({
         ...data,
         actual: actualId && prev.actual?.id === actualId ? prev.actual : data.actual,
+        cola: conservarCola && prev.cola && prev.cola.length > 0 ? prev.cola : data.cola,
       }));
     } catch (err) {
       setError(err.message || 'No se pudo actualizar el catálogo');
@@ -181,11 +182,12 @@ export default function App() {
         setEstado((prev) => ({
           ...nuevoEstado,
           actual: prev.actual || nuevoEstado.actual,
+          cola: prev.cola && prev.cola.length > 0 ? prev.cola : nuevoEstado.cola,
         }));
       } catch (err) {
         // Revertir si falló la petición
         setError(err.message || 'No se pudo actualizar tus Me gusta');
-        cargarEstado(categoria, estado.actual?.id);
+        cargarEstado(categoria, estado.actual?.id, true);
       }
     },
     [estado.actual, favoritosIds, busquedaActiva, categoria, cargarEstado]
@@ -196,7 +198,7 @@ export default function App() {
     const prevId = historialIds[historialIds.length - 1];
     setHistorialIds((prev) => prev.slice(0, -1));
     setAutoPlay(true);
-    cargarEstado(categoria, prevId);
+    cargarEstado(categoria, prevId, true);
   }, [historialIds, categoria, cargarEstado]);
 
   const abrirReproductor = useCallback(() => {
@@ -234,7 +236,7 @@ export default function App() {
         heroSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
 
-      cargarEstado(categoria, id);
+      cargarEstado(categoria, id, true);
     },
     [busquedaActiva, estado.cola, estado.favoritos, estado.actual, categoria, cargarEstado]
   );
