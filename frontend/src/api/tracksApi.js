@@ -65,11 +65,12 @@ export async function agregarTrack({ urlYoutube, categoria, etiqueta }) {
   return res.json();
 }
 
-export async function descubrirVideos(categoria, consulta, actualId) {
+export async function descubrirVideos(categoria, consulta, actualId, rotarIds) {
   const params = new URLSearchParams();
   if (categoria) params.set('categoria', categoria);
   if (consulta && consulta.trim()) params.set('consulta', consulta.trim());
   if (actualId) params.set('actualId', actualId);
+  if (rotarIds) params.set('rotarIds', rotarIds);
 
   const query = params.toString();
   const res = await fetch(`${API_BASE}/api/tracks/descubrir${query ? `?${query}` : ''}`, {

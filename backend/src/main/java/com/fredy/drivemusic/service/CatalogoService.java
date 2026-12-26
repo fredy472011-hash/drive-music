@@ -117,6 +117,11 @@ public class CatalogoService {
         } catch (Exception ignored) {
             // Ignorar si la tabla aún no existe
         }
+        try {
+            jdbcTemplate.execute("DELETE FROM interacciones a USING interacciones b WHERE a.id < b.id AND a.usuario_id = b.usuario_id AND a.track_id = b.track_id AND a.tipo = 'LIKE' AND b.tipo = 'LIKE'");
+        } catch (Exception ignored) {
+            // Ignorar en motores con sintaxis DELETE distinta (ej. H2 local)
+        }
     }
 
     @Transactional(readOnly = true)
@@ -236,11 +241,13 @@ public class CatalogoService {
             ));
         }
 
-        // Si agregás una canción por URL, cuenta como gusto tuyo y busca similares reales
+        // Si agregás una canción por URL, cuenta como gusto tuyo (una sola vez) y busca similares reales
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
-        interaccionRepository.save(new InteraccionEntity(perfil.getId(), guardada.getId(), TipoVoto.LIKE));
-        perfil.ajustarAfinidad(guardada.getCategoria(), 2);
-        perfilRepository.save(perfil);
+        if (!interaccionRepository.existsByUsuarioIdAndTrackIdAndTipo(perfil.getId(), guardada.getId(), TipoVoto.LIKE)) {
+            interaccionRepository.save(new InteraccionEntity(perfil.getId(), guardada.getId(), TipoVoto.LIKE));
+            perfil.ajustarAfinidad(guardada.getCategoria(), 2);
+            perfilRepository.save(perfil);
+        }
 
         List<TrackEntity> similares = discoveryService.descubrirSimilaresParaArtista(
                 guardada.getArtista(),
@@ -258,11 +265,21 @@ public class CatalogoService {
 
     @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta) {
-        return descubrirNuevos(usuarioId, filtro, consulta, null);
+        return descubrirNuevos(usuarioId, filtro, consulta, null, null);
     }
 
     @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta, String actualId) {
+        return descubrirNuevos(usuarioId, filtro, consulta, actualId, null);
+    }
+
+    @Transactional
+    public DescubrirResponse descubrirNuevos(
+            String usuarioId,
+            Categoria filtro,
+            String consulta,
+            String actualId,
+            String rotarIdsCsv) {
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
         List<TrackEntity> todos = trackRepository.findAll();
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
@@ -281,6 +298,8 @@ public class CatalogoService {
         String primerNuevoId = null;
         String fuente;
         List<Track> resultadosBusqueda = new ArrayList<>();
+        Set<String> recienAgregadosIds = new HashSet<>();
+        Set<String> rotarIds = parsearIdsCsv(rotarIdsCsv);
 
         if (esBusqueda) {
             String termino = consulta.trim().toLowerCase(Locale.ROOT);
@@ -301,6 +320,7 @@ public class CatalogoService {
                     } else {
                         TrackEntity guardado = trackRepository.save(candidato);
                         agregados++;
+                        recienAgregadosIds.add(guardado.getId());
                         incluidosIds.add(guardado.getId());
                         resultadosBusqueda.add(toDto(guardado));
                         if (primerNuevoId == null) primerNuevoId = guardado.getId();
@@ -333,6 +353,7 @@ public class CatalogoService {
                 if (vistosEnLote.add(candidato.getYoutubeId())
                         && !trackRepository.existsByYoutubeId(candidato.getYoutubeId())) {
                     TrackEntity guardado = trackRepository.save(candidato);
+                    recienAgregadosIds.add(guardado.getId());
                     if (primerNuevoId == null) {
                         primerNuevoId = guardado.getId();
                     }
@@ -342,8 +363,27 @@ public class CatalogoService {
         }
 
         String idConservar = (actualId != null && !actualId.isBlank()) ? actualId : primerNuevoId;
-        EstadoRecomendacion estado = construirEstado(perfil, filtro, idConservar, null);
+        EstadoRecomendacion estado = construirEstado(
+                perfil,
+                filtro,
+                idConservar,
+                null,
+                esBusqueda ? Set.of() : recienAgregadosIds,
+                esBusqueda ? Set.of() : rotarIds
+        );
         return new DescubrirResponse(agregados, fuente, estado, resultadosBusqueda);
+    }
+
+    private Set<String> parsearIdsCsv(String csv) {
+        if (csv == null || csv.isBlank()) return Set.of();
+        Set<String> ids = new HashSet<>();
+        for (String parte : csv.split(",")) {
+            String limpio = parte.trim();
+            if (!limpio.isEmpty()) {
+                ids.add(limpio);
+            }
+        }
+        return ids;
     }
 
     @Transactional
@@ -369,6 +409,16 @@ public class CatalogoService {
             Categoria filtro,
             String actualId,
             String excluirId) {
+        return construirEstado(perfil, filtro, actualId, excluirId, Set.of(), Set.of());
+    }
+
+    private EstadoRecomendacion construirEstado(
+            UsuarioPerfilEntity perfil,
+            Categoria filtro,
+            String actualId,
+            String excluirId,
+            Set<String> recienAgregadosIds,
+            Set<String> rotarIds) {
 
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
         Set<String> bloqueados = new HashSet<>();
@@ -387,17 +437,28 @@ public class CatalogoService {
         }
 
         List<TrackEntity> todos = trackRepository.findAll();
+        sincronizarAfinidadExacta(perfil, todos, favoritosIds, bloqueados);
+
         Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
         Map<Categoria, Integer> bonoRecienteCat = calcularBonoRecientePorCategoria(todos, interacciones);
         List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
         Instant ahora = Instant.now();
 
-        List<TrackEntity> ordenados = todos.stream()
+        List<TrackEntity> baseCandidatos = new ArrayList<>(todos.stream()
                 .filter(t -> !bloqueados.contains(t.getId()))
+                .filter(t -> !favoritosIds.contains(t.getId()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
+                .toList());
+
+        if (!rotarIds.isEmpty()) {
+            java.util.Collections.shuffle(baseCandidatos);
+        }
+
+        List<TrackEntity> ordenados = baseCandidatos.stream()
                 .sorted(Comparator.comparingInt((TrackEntity t) ->
-                        calcularPuntaje(t, perfil, afinidadArtista, bonoRecienteCat, vistos, ahora)).reversed()
-                        .thenComparing(TrackEntity::getCreadoEn, Comparator.nullsLast(Comparator.reverseOrder())))
+                        calcularPuntaje(t, perfil, afinidadArtista, bonoRecienteCat, vistos, recienAgregadosIds, rotarIds, ahora)).reversed()
+                        .thenComparing((TrackEntity t) -> !rotarIds.isEmpty() ? Instant.EPOCH : t.getCreadoEn(),
+                                Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
 
         List<TrackEntity> candidatos = diversificarCola(ordenados);
@@ -450,6 +511,48 @@ public class CatalogoService {
         );
     }
 
+    private void sincronizarAfinidadExacta(
+            UsuarioPerfilEntity perfil,
+            List<TrackEntity> todos,
+            Set<String> favoritosIds,
+            Set<String> bloqueados) {
+        Map<String, Categoria> catPorId = new HashMap<>();
+        for (TrackEntity t : todos) {
+            catPorId.put(t.getId(), t.getCategoria());
+        }
+
+        Map<Categoria, Integer> conteoExacto = new EnumMap<>(Categoria.class);
+        for (Categoria c : Categoria.values()) {
+            conteoExacto.put(c, 0);
+        }
+        for (String favId : favoritosIds) {
+            if (bloqueados.contains(favId)) continue;
+            Categoria c = catPorId.get(favId);
+            if (c != null) {
+                conteoExacto.merge(c, 2, Integer::sum);
+            }
+        }
+        for (String disId : bloqueados) {
+            Categoria c = catPorId.get(disId);
+            if (c != null) {
+                conteoExacto.merge(c, -2, Integer::sum);
+            }
+        }
+
+        boolean cambio = false;
+        for (Categoria c : Categoria.values()) {
+            int deseado = Math.max(0, Math.min(100, conteoExacto.getOrDefault(c, 0)));
+            int actualVal = perfil.obtenerAfinidad(c);
+            if (actualVal != deseado) {
+                perfil.ajustarAfinidad(c, deseado - actualVal);
+                cambio = true;
+            }
+        }
+        if (cambio) {
+            perfilRepository.save(perfil);
+        }
+    }
+
     private Map<String, Integer> calcularAfinidadPorArtista(
             List<TrackEntity> todos,
             List<InteraccionEntity> interacciones) {
@@ -459,9 +562,11 @@ public class CatalogoService {
         }
 
         Map<String, Integer> mapa = new HashMap<>();
+        Set<String> votosUnicos = new HashSet<>();
         for (InteraccionEntity inter : interacciones) {
             String artista = artistaPorTrack.get(inter.getTrackId());
             if (artista == null) continue;
+            if (!votosUnicos.add(inter.getTipo() + ":" + inter.getTrackId())) continue;
             if (inter.getTipo() == TipoVoto.LIKE) {
                 mapa.merge(artista, 3, Integer::sum);
             } else if (inter.getTipo() == TipoVoto.DISLIKE) {
@@ -639,13 +744,18 @@ public class CatalogoService {
             Map<String, Integer> afinidadArtista,
             Map<Categoria, Integer> bonoRecienteCat,
             Set<String> vistos,
+            Set<String> recienAgregadosIds,
+            Set<String> rotarIds,
             Instant ahora) {
         int pesoCategoria = Math.min(perfil.obtenerAfinidad(track.getCategoria()), 10) * 5;
         int pesoReciente = bonoRecienteCat.getOrDefault(track.getCategoria(), 0);
         int pesoArtista = Math.min(afinidadArtista.getOrDefault(track.getArtista(), 0), 9) * 8;
         int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
+        int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 140 : 0;
+        int penalizacionRotacion = rotarIds.contains(track.getId()) ? -800 : 0;
         int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;
-        return track.getPuntajeBase() + pesoCategoria + pesoReciente + pesoArtista + bonoFrescura + penalizacionVisto;
+        return track.getPuntajeBase() + pesoCategoria + pesoReciente + pesoArtista
+                + bonoFrescura + bonoLoteNuevo + penalizacionRotacion + penalizacionVisto;
     }
 
     private int calcularBonoFrescura(Instant creadoEn, Instant ahora) {
@@ -673,9 +783,44 @@ public class CatalogoService {
                 entity.getArtista(),
                 entity.getCanal(),
                 entity.getCategoria(),
-                entity.getEtiqueta(),
+                formatearMotivoRecomendacion(entity),
                 entity.getPuntajeBase()
         );
+    }
+
+    private String formatearMotivoRecomendacion(TrackEntity entity) {
+        String et = entity.getEtiqueta() == null ? "" : entity.getEtiqueta().trim();
+        if ("USUARIO".equalsIgnoreCase(entity.getOrigen()) || et.equalsIgnoreCase("Tu música")) {
+            return "Agregado por vos";
+        }
+        if (et.startsWith("Para vos · ")) {
+            return "Porque escuchás " + et.substring("Para vos · ".length());
+        }
+        if (et.startsWith("Similar a ")) {
+            return et;
+        }
+        if (et.startsWith("Nuevo estilo")) {
+            return et.replace("Nuevo estilo", "Joyita nueva");
+        }
+        if (et.startsWith("Basado en ")) {
+            return et;
+        }
+        if (et.equalsIgnoreCase("Búsqueda")) {
+            return "Resultado de búsqueda";
+        }
+        return "Ideal para tu gusto · " + nombreCategoriaAmigable(entity.getCategoria());
+    }
+
+    private String nombreCategoriaAmigable(Categoria cat) {
+        if (cat == null) return "Mix";
+        return switch (cat) {
+            case POP -> "Pop";
+            case MIX_URBANO -> "Urbano & R&B";
+            case SYNTH_PHONK -> "Synthwave";
+            case DRIFT_PHONK -> "Drift & Autos";
+            case PHONK_HOUSE -> "House & Energía";
+            case DARK_PHONK -> "Bass Oscuro";
+        };
     }
 
     static String extraerYoutubeId(String entrada) {

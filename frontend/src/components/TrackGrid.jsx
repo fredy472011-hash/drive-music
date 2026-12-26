@@ -7,11 +7,18 @@ const ETIQUETA_CAT = {
   MIX_URBANO: 'Mix / Urbano',
 };
 
-export default function TrackGrid({ tracks, actualId, favoritosIds, onElegir, onLike }) {
+export default function TrackGrid({
+  tracks,
+  actualId,
+  reproduciendo = false,
+  favoritosIds,
+  onElegir,
+  onLike,
+}) {
   if (!tracks || tracks.length === 0) {
     return (
       <div className="empty-grid">
-        No hay canciones en esta vista. Probá otro filtro o tocá <strong>Descubrir para vos</strong>.
+        No hay canciones nuevas en esta vista. Probá otro modo o tocá <strong>Descubrir para vos</strong>.
       </div>
     );
   }
@@ -40,7 +47,15 @@ export default function TrackGrid({ tracks, actualId, favoritosIds, onElegir, on
                 loading="lazy"
               />
               <span className="play-fab" aria-hidden="true">
-                ▶
+                {esActual && reproduciendo ? (
+                  <span className="eq-bars eq-bars--white">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                ) : (
+                  '▶'
+                )}
               </span>
               <span className="cover-badge">
                 {ETIQUETA_CAT[track.categoria] || track.categoria}
@@ -56,6 +71,11 @@ export default function TrackGrid({ tracks, actualId, favoritosIds, onElegir, on
               >
                 {track.titulo}
               </button>
+              {track.etiqueta ? (
+                <span className="track-reason" title={track.etiqueta}>
+                  {track.etiqueta}
+                </span>
+              ) : null}
               <div className="track-subrow">
                 <span className="track-artist" title={track.artista}>
                   {track.artista}

@@ -7,12 +7,39 @@ const ITEMS = [
   { id: 'DARK_PHONK', label: 'Dark Phonk' },
 ];
 
-export default function TasteProfile({ afinidad, artistasFavoritos }) {
+export default function TasteProfile({
+  afinidad,
+  artistasFavoritos,
+  temasSesion = 0,
+  totalFavoritos = 0,
+}) {
   const valores = ITEMS.map((item) => Math.max(0, afinidad?.[item.id] ?? 0));
   const maxVal = Math.max(4, ...valores);
 
+  const ordenados = [...ITEMS]
+    .map((it) => ({ ...it, score: afinidad?.[it.id] ?? 0 }))
+    .filter((it) => it.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  const adnTexto =
+    ordenados.length >= 2
+      ? `${ordenados[0].label} & ${ordenados[1].label}`
+      : ordenados.length === 1
+        ? ordenados[0].label
+        : 'Explorando tu estilo';
+
   return (
     <div className="sidebar-taste">
+      <div className="dna-box">
+        <div className="dna-title">Tu ADN musical</div>
+        <div className="dna-vibe">{adnTexto}</div>
+        <div className="dna-stats">
+          <span>{totalFavoritos} favoritos</span>
+          <span>·</span>
+          <span>{temasSesion} en esta sesión</span>
+        </div>
+      </div>
+
       <div className="sidebar-section-title">Tus gustos</div>
       <div className="taste-bars">
         {ITEMS.map((item) => {

@@ -162,13 +162,36 @@ class CatalogoServiceTest {
 
         EstadoRecomendacion conLike = service.registrarVoto("test-user", idActual, TipoVoto.LIKE, null, idActual);
         assertTrue(conLike.favoritos().stream().anyMatch(t -> t.id().equals(idActual)));
+        assertFalse(conLike.cola().stream().anyMatch(t -> t.id().equals(idActual)));
         assertEquals(2, conLike.afinidad().get(catActual));
         assertEquals(idActual, conLike.actual().id());
 
+        // Un segundo LIKE repetido no debe volver a sumar puntos al estilo
+        EstadoRecomendacion likeRepetido = service.registrarVoto("test-user", idActual, TipoVoto.LIKE, null, idActual);
+        assertEquals(2, likeRepetido.afinidad().get(catActual));
+
         EstadoRecomendacion sinLike = service.registrarVoto("test-user", idActual, TipoVoto.UNLIKE, null, idActual);
         assertFalse(sinLike.favoritos().stream().anyMatch(t -> t.id().equals(idActual)));
+        assertTrue(sinLike.cola().stream().anyMatch(t -> t.id().equals(idActual)));
         assertEquals(0, sinLike.afinidad().get(catActual));
         assertEquals(idActual, sinLike.actual().id());
+    }
+
+    @Test
+    void descubrirRotaLasTarjetasVisiblesParaMostrarNuevas() {
+        EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
+        String idActual = inicial.actual().id();
+        String primerasTres = inicial.cola().stream()
+                .limit(3)
+                .map(t -> t.id())
+                .reduce((a, b) -> a + "," + b)
+                .orElse("");
+        String primeraAntes = inicial.cola().get(0).id();
+
+        var resp = service.descubrirNuevos("test-user", null, null, idActual, primerasTres);
+
+        assertEquals(idActual, resp.estado().actual().id());
+        assertNotEquals(primeraAntes, resp.estado().cola().get(0).id());
     }
 
     @Test

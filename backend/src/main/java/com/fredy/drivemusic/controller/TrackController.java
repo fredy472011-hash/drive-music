@@ -82,12 +82,14 @@ public class TrackController {
             Authentication authentication,
             @RequestParam(required = false) Categoria categoria,
             @RequestParam(required = false) String consulta,
-            @RequestParam(required = false) String actualId) {
+            @RequestParam(required = false) String actualId,
+            @RequestParam(required = false) String rotarIds) {
         return catalogoService.descubrirNuevos(
                 AuthController.resolverUsuarioId(authentication),
                 categoria,
                 consulta,
-                actualId
+                actualId,
+                rotarIds
         );
     }
 }

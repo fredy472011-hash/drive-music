@@ -1635,3 +1635,222 @@ select {
     display: none;
   }
 }
+
+/* ADN MUSICAL, ECUALIZADOR VIVO, A CONTINUACIÓN Y MODOS DE ÁNIMO */
+.dna-box {
+  padding: 10px 11px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(239, 35, 60, 0.14), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(239, 35, 60, 0.28);
+}
+
+.dna-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-text);
+}
+
+.dna-vibe {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 2px 0 4px;
+}
+
+.dna-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.hero-kicker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+}
+
+.eq-bars span {
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent-hover);
+  transition: height 0.2s ease;
+}
+
+.eq-bars--white span {
+  background: #ffffff;
+}
+
+.eq-bars--playing span:nth-child(1),
+.eq-bars--white span:nth-child(1) {
+  animation: eqBounce 0.75s ease-in-out infinite;
+}
+
+.eq-bars--playing span:nth-child(2),
+.eq-bars--white span:nth-child(2) {
+  animation: eqBounce 0.55s ease-in-out 0.15s infinite;
+}
+
+.eq-bars--playing span:nth-child(3),
+.eq-bars--white span:nth-child(3) {
+  animation: eqBounce 0.85s ease-in-out 0.28s infinite;
+}
+
+.eq-bars--playing span:nth-child(4) {
+  animation: eqBounce 0.65s ease-in-out 0.1s infinite;
+}
+
+@keyframes eqBounce {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 13px;
+  }
+}
+
+.up-next-box {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 520px;
+  transition: border-color 0.25s var(--ease), background 0.25s var(--ease);
+}
+
+.up-next-box--soon {
+  border-color: rgba(239, 35, 60, 0.6);
+  background: rgba(239, 35, 60, 0.12);
+}
+
+.up-next-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.up-next-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.up-next-kicker {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-text);
+}
+
+.up-next-title {
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.up-next-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.up-next-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.up-next-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.up-next-btn--play {
+  border-color: rgba(239, 35, 60, 0.45);
+  background: rgba(239, 35, 60, 0.18);
+  color: #ffffff;
+}
+
+.up-next-btn--play:hover {
+  background: var(--accent);
+}
+
+.mood-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.mood-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #1a1a23;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.15s var(--ease);
+}
+
+.mood-pill:hover {
+  background: #242430;
+  border-color: rgba(239, 35, 60, 0.4);
+  transform: translateY(-1px);
+}
+
+.mood-pill--active {
+  background: rgba(239, 35, 60, 0.18);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.mood-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.track-reason {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

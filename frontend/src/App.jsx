@@ -15,6 +15,29 @@ import TasteProfile from './components/TasteProfile';
 import TrackGrid from './components/TrackGrid';
 import YouTubePlayer from './components/YouTubePlayer';
 
+const MODOS_ANIMO = [
+  {
+    id: 'ruta',
+    label: 'Modo Ruta',
+    categorias: ['DRIFT_PHONK', 'SYNTH_PHONK', 'PHONK_HOUSE'],
+  },
+  {
+    id: 'enfoque',
+    label: 'Enfoque & Código',
+    categorias: ['SYNTH_PHONK', 'POP'],
+  },
+  {
+    id: 'energia',
+    label: 'Energía & Gym',
+    categorias: ['PHONK_HOUSE', 'DARK_PHONK', 'DRIFT_PHONK', 'MIX_URBANO'],
+  },
+  {
+    id: 'chill',
+    label: 'Chill & Urbano',
+    categorias: ['POP', 'MIX_URBANO', 'SYNTH_PHONK'],
+  },
+];
+
 function formatearTiempo(seg) {
   if (!seg || Number.isNaN(seg) || seg <= 0) return '0:00';
   const total = Math.floor(seg);
@@ -26,6 +49,7 @@ function formatearTiempo(seg) {
 export default function App() {
   const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos'
   const [categoria, setCategoria] = useState('');
+  const [modoAnimo, setModoAnimo] = useState('');
   const [estado, setEstado] = useState({
     actual: null,
     cola: [],
@@ -38,7 +62,7 @@ export default function App() {
   const [auth, setAuth] = useState({
     autenticado: false,
     oauthHabilitado: false,
-    nombre: 'Fredy (Local)',
+    nombre: '',
     avatarUrl: '',
   });
   const [cargando, setCargando] = useState(true);
@@ -54,6 +78,8 @@ export default function App() {
   const [silenciado, setSilenciado] = useState(false);
   const [historialIds, setHistorialIds] = useState([]);
   const [progreso, setProgreso] = useState({ current: 0, duration: 0 });
+  const [offsetSiguiente, setOffsetSiguiente] = useState(0);
+  const [temasSesion, setTemasSesion] = useState(1);
   const [consulta, setConsulta] = useState('');
   const [buscadorEnfocado, setBuscadorEnfocado] = useState(false);
   const [busquedaActiva, setBusquedaActiva] = useState(null);
@@ -63,6 +89,8 @@ export default function App() {
   const playerRef = useRef(null);
   const heroSectionRef = useRef(null);
   const searchInputRef = useRef(null);
+  const likesEnVueloRef = useRef(new Set());
+  const ultimoContadoRef = useRef(null);
 
   const cargarInicial = useCallback(async () => {
     setCargando(true);
@@ -73,12 +101,15 @@ export default function App() {
         obtenerAuthStatus().catch(() => ({
           autenticado: false,
           oauthHabilitado: false,
-          nombre: 'Fredy (Local)',
+          nombre: '',
           avatarUrl: '',
         })),
       ]);
       setEstado(estadoData);
       setAuth(authData);
+      if (estadoData?.actual?.id) {
+        ultimoContadoRef.current = estadoData.actual.id;
+      }
     } catch (err) {
       setError(err.message || 'No se pudo conectar con el backend');
     } finally {
@@ -89,6 +120,17 @@ export default function App() {
   useEffect(() => {
     cargarInicial();
   }, [cargarInicial]);
+
+  useEffect(() => {
+    const id = estado.actual?.id;
+    if (id && ultimoContadoRef.current && ultimoContadoRef.current !== id) {
+      ultimoContadoRef.current = id;
+      setTemasSesion((n) => n + 1);
+      setOffsetSiguiente(0);
+    } else if (id && !ultimoContadoRef.current) {
+      ultimoContadoRef.current = id;
+    }
+  }, [estado.actual?.id]);
 
   const cargarEstado = useCallback(async (cat, actualId, conservarCola = false) => {
     setError('');
@@ -109,6 +151,16 @@ export default function App() {
     [estado.favoritos]
   );
 
+  const candidatosSiguientes = useMemo(
+    () => (estado.cola || []).filter((t) => t.id !== estado.actual?.id && !favoritosIds.has(t.id)),
+    [estado.cola, estado.actual?.id, favoritosIds]
+  );
+
+  const siguienteTrack = useMemo(() => {
+    if (candidatosSiguientes.length === 0) return null;
+    return candidatosSiguientes[offsetSiguiente % candidatosSiguientes.length];
+  }, [candidatosSiguientes, offsetSiguiente]);
+
   const manejarVoto = useCallback(
     async (tipo, trackIdOpcional, esFinDeCancion = false) => {
       const targetId = trackIdOpcional || estado.actual?.id;
@@ -118,20 +170,29 @@ export default function App() {
       setAviso('');
       try {
         const cambiaCancion = tipo === 'SKIP' || (tipo === 'DISLIKE' && targetId === estado.actual?.id);
+        const proximoElegido = cambiaCancion ? siguienteTrack : null;
+
         if (cambiaCancion && estado.actual?.id) {
           setAutoPlay(true);
           if (tipo === 'SKIP') {
             setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
           }
+          if (proximoElegido) {
+            setEstado((prev) => ({ ...prev, actual: proximoElegido }));
+          }
         }
+
         const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
         setEstado((prev) => ({
           ...nuevoEstado,
-          actual: cambiaCancion ? nuevoEstado.actual : (prev.actual || nuevoEstado.actual),
+          actual: cambiaCancion
+            ? (proximoElegido || nuevoEstado.actual)
+            : (prev.actual || nuevoEstado.actual),
         }));
+        setOffsetSiguiente(0);
 
-        if (esFinDeCancion && nuevoEstado.cola.length < 25) {
-          descubrirVideos(categoria, '', nuevoEstado.actual?.id)
+        if ((esFinDeCancion || cambiaCancion) && nuevoEstado.cola.length < 18) {
+          descubrirVideos(categoria, '', (proximoElegido || nuevoEstado.actual)?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => ({
@@ -148,18 +209,20 @@ export default function App() {
         setProcesandoVoto(false);
       }
     },
-    [estado.actual, procesandoVoto, categoria]
+    [estado.actual, procesandoVoto, categoria, siguienteTrack]
   );
 
   const manejarToggleLike = useCallback(
     async (trackIdOpcional) => {
       const targetId = trackIdOpcional || estado.actual?.id;
-      if (!targetId) return;
+      if (!targetId || likesEnVueloRef.current.has(targetId)) return;
+      likesEnVueloRef.current.add(targetId);
+
       const yaEsFav = favoritosIds.has(targetId);
       const tipo = yaEsFav ? 'UNLIKE' : 'LIKE';
       setError('');
 
-      // Cambio optimista inmediato en 0ms para que el corazón responda al instante
+      // Cambio optimista inmediato en 0ms: 1er clic pone verde oscuro, 2do clic saca color y quita de favoritos
       setEstado((prev) => {
         const favs = prev.favoritos || [];
         if (yaEsFav) {
@@ -184,10 +247,29 @@ export default function App() {
           actual: prev.actual || nuevoEstado.actual,
           cola: prev.cola && prev.cola.length > 0 ? prev.cola : nuevoEstado.cola,
         }));
+
+        if (tipo === 'LIKE' && nuevoEstado.cola.length < 15) {
+          descubrirVideos(categoria, '', estado.actual?.id)
+            .then((res) => {
+              if (res?.nuevosAgregados > 0 && res.estado) {
+                setEstado((prev) => {
+                  const idsActuales = new Set((prev.cola || []).map((t) => t.id));
+                  const extras = (res.estado.cola || []).filter((t) => !idsActuales.has(t.id));
+                  return {
+                    ...res.estado,
+                    actual: prev.actual || res.estado.actual,
+                    cola: [...(prev.cola || []), ...extras],
+                  };
+                });
+              }
+            })
+            .catch(() => {});
+        }
       } catch (err) {
-        // Revertir si falló la petición
         setError(err.message || 'No se pudo actualizar tus Me gusta');
         cargarEstado(categoria, estado.actual?.id, true);
+      } finally {
+        likesEnVueloRef.current.delete(targetId);
       }
     },
     [estado.actual, favoritosIds, busquedaActiva, categoria, cargarEstado]
@@ -244,19 +326,29 @@ export default function App() {
   function cambiarCategoria(nuevaCat) {
     setVista('inicio');
     setBusquedaActiva(null);
+    setModoAnimo('');
     setCategoria(nuevaCat);
     setAviso('');
-    cargarEstado(nuevaCat, estado.actual?.id);
+    cargarEstado(nuevaCat, estado.actual?.id, false);
+  }
+
+  function alternarModoAnimo(idModo) {
+    setVista('inicio');
+    setBusquedaActiva(null);
+    setCategoria('');
+    setAviso('');
+    setModoAnimo((prev) => (prev === idModo ? '' : idModo));
   }
 
   async function manejarAgregar(payload) {
     const creado = await agregarTrack(payload);
     setCategoria('');
+    setModoAnimo('');
     setBusquedaActiva(null);
     setVista('inicio');
     setAviso(`Agregado: ${creado.titulo}`);
     const conservarActual = reproduciendo && estado.actual?.id ? estado.actual.id : creado.id;
-    await cargarEstado('', conservarActual);
+    await cargarEstado('', conservarActual, false);
   }
 
   async function manejarBuscar(e) {
@@ -291,6 +383,27 @@ export default function App() {
     }
   }
 
+  const colaFiltradaInicio = useMemo(() => {
+    const base = estado.cola || [];
+    if (!modoAnimo) return base;
+    const modo = MODOS_ANIMO.find((m) => m.id === modoAnimo);
+    if (!modo) return base;
+    const preferidas = new Set(modo.categorias);
+    const coinciden = base.filter((t) => preferidas.has(t.categoria));
+    const resto = base.filter((t) => !preferidas.has(t.categoria));
+    return coinciden.length >= 4 ? coinciden : [...coinciden, ...resto];
+  }, [estado.cola, modoAnimo]);
+
+  const listaVisible = useMemo(() => {
+    if (vista === 'favoritos') {
+      return estado.favoritos || [];
+    }
+    if (busquedaActiva) {
+      return busquedaActiva.resultados || [];
+    }
+    return verTodos ? colaFiltradaInicio : colaFiltradaInicio.slice(0, 12);
+  }, [vista, busquedaActiva, colaFiltradaInicio, estado.favoritos, verTodos]);
+
   async function manejarDescubrir() {
     if (descubriendo) return;
     setDescubriendo(true);
@@ -298,18 +411,20 @@ export default function App() {
     setAviso('');
     setBusquedaActiva(null);
     try {
-      const res = await descubrirVideos(categoria, '', estado.actual?.id);
+      const idsEnPantalla = listaVisible.map((t) => t.id).join(',');
+      const res = await descubrirVideos(categoria, '', estado.actual?.id, idsEnPantalla);
       setEstado((prev) => ({
         ...res.estado,
         actual: prev.actual || res.estado.actual,
       }));
+      setOffsetSiguiente(0);
       setAviso(
         res.nuevosAgregados > 0
-          ? `Se sumaron ${res.nuevosAgregados} temas nuevos (${res.fuente}).`
-          : `Catálogo al día (${res.fuente}). Probá buscar un artista o filtro distinto.`
+          ? `Recomendaciones renovadas (+${res.nuevosAgregados} temas nuevos de ${res.fuente}).`
+          : `Recomendaciones renovadas con música fresca de tu catálogo.`
       );
     } catch (err) {
-      setError(err.message || 'No se pudieron descubrir temas nuevos');
+      setError(err.message || 'No se pudieron actualizar las recomendaciones');
     } finally {
       setDescubriendo(false);
     }
@@ -323,21 +438,13 @@ export default function App() {
   const actual = estado.actual;
   const esActualFav = actual ? favoritosIds.has(actual.id) : false;
   const mostrarBotonBuscar = buscadorEnfocado || consulta.trim().length > 0;
-
-  const listaVisible = useMemo(() => {
-    if (vista === 'favoritos') {
-      return estado.favoritos || [];
-    }
-    if (busquedaActiva) {
-      return busquedaActiva.resultados || [];
-    }
-    const items = estado.cola || [];
-    return verTodos ? items : items.slice(0, 12);
-  }, [vista, busquedaActiva, estado.cola, estado.favoritos, verTodos]);
-
-  const totalVistaInicio = estado.cola?.length ?? 0;
+  const totalVistaInicio = colaFiltradaInicio.length;
   const duracionMax = progreso.duration > 0 ? Math.floor(progreso.duration) : 0;
   const pctHero = duracionMax > 0 ? Math.min(100, Math.max(0, ((progreso.current || 0) / duracionMax) * 100)) : 0;
+  const segundosRestantes =
+    duracionMax > 0 ? Math.max(0, Math.ceil(duracionMax - (progreso.current || 0))) : null;
+  const avisoFinProximo =
+    reproduciendo && segundosRestantes !== null && segundosRestantes > 0 && segundosRestantes <= 12;
 
   const handleProgress = useCallback((current, duration) => {
     setProgreso({ current, duration });
@@ -351,9 +458,7 @@ export default function App() {
         title: actual.titulo,
         artist: actual.artista,
         album: 'Drive Music',
-        artwork: [
-          { src: artwork, sizes: '480x360', type: 'image/jpeg' },
-        ],
+        artwork: [{ src: artwork, sizes: '480x360', type: 'image/jpeg' }],
       });
       navigator.mediaSession.setActionHandler('play', () => playerRef.current?.togglePlay());
       navigator.mediaSession.setActionHandler('pause', () => playerRef.current?.togglePlay());
@@ -365,7 +470,9 @@ export default function App() {
       });
       navigator.mediaSession.setActionHandler('seekforward', (details) => {
         const offset = details?.seekOffset || 10;
-        playerRef.current?.seekTo(Math.min(progreso.duration || progreso.current + offset, progreso.current + offset));
+        playerRef.current?.seekTo(
+          Math.min(progreso.duration || progreso.current + offset, progreso.current + offset)
+        );
       });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         if (typeof details?.seekTime === 'number') {
@@ -399,6 +506,7 @@ export default function App() {
             onClick={() => {
               setVista('inicio');
               setBusquedaActiva(null);
+              cargarEstado(categoria, estado.actual?.id, false);
             }}
           >
             Inicio · Para vos
@@ -423,6 +531,8 @@ export default function App() {
         <TasteProfile
           afinidad={estado.afinidad}
           artistasFavoritos={estado.artistasFavoritos}
+          temasSesion={temasSesion}
+          totalFavoritos={estado.favoritos?.length ?? 0}
         />
 
         <div className="sidebar-favs" aria-label="Tus canciones favoritas">
@@ -560,25 +670,25 @@ export default function App() {
               )}
             </form>
 
-            <div className="topbar-right">
-              {auth.autenticado ? (
-                <div className="user-pill">
-                  {auth.avatarUrl ? (
-                    <img src={auth.avatarUrl} alt="" className="user-avatar" />
-                  ) : null}
-                  <span>{auth.nombre}</span>
-                  <button type="button" className="btn-ghost" onClick={manejarLogout}>
-                    Salir
-                  </button>
-                </div>
-              ) : auth.oauthHabilitado ? (
-                <a className="btn-oauth" href={`${API_BASE}/oauth2/authorization/google`}>
-                  Entrar con Google
-                </a>
-              ) : (
-                <span className="session-badge">{auth.nombre}</span>
-              )}
-            </div>
+            {auth.autenticado || auth.oauthHabilitado ? (
+              <div className="topbar-right">
+                {auth.autenticado ? (
+                  <div className="user-pill">
+                    {auth.avatarUrl ? (
+                      <img src={auth.avatarUrl} alt="" className="user-avatar" />
+                    ) : null}
+                    <span>{auth.nombre}</span>
+                    <button type="button" className="btn-ghost" onClick={manejarLogout}>
+                      Salir
+                    </button>
+                  </div>
+                ) : (
+                  <a className="btn-oauth" href={`${API_BASE}/oauth2/authorization/google`}>
+                    Entrar con Google
+                  </a>
+                )}
+              </div>
+            ) : null}
           </header>
 
           {mostrarAgregar ? (
@@ -625,7 +735,17 @@ export default function App() {
                 />
               </div>
               <div className="hero-info">
-                <span className="hero-kicker">SONANDO AHORA</span>
+                <div className="hero-kicker-row">
+                  <span className={`eq-bars ${reproduciendo ? 'eq-bars--playing' : ''}`} aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="hero-kicker">
+                    {reproduciendo ? 'SONANDO AHORA' : 'LISTO PARA REPRODUCIR'}
+                  </span>
+                </div>
                 <h2>{actual.titulo}</h2>
                 <p className="hero-artist">{actual.artista}</p>
 
@@ -719,42 +839,44 @@ export default function App() {
                     No es lo mío
                   </button>
                 </div>
-              </div>
-            </section>
-          ) : null}
 
-          {vista === 'inicio' && !busquedaActiva && estado.favoritos?.length > 0 ? (
-            <section className="mobile-favs-section" aria-label="Tus Me gusta">
-              <div className="mobile-favs-head">
-                <span className="mobile-favs-title">♥ Tus Me gusta</span>
-                <button
-                  type="button"
-                  className="sidebar-favs-more"
-                  onClick={() => setVista('favoritos')}
-                >
-                  Ver todos ({estado.favoritos.length})
-                </button>
-              </div>
-              <div className="mobile-favs-strip">
-                {estado.favoritos.map((fav) => (
-                  <button
-                    key={fav.id}
-                    type="button"
-                    className={`mobile-fav-pill ${fav.id === actual?.id ? 'mobile-fav-pill--active' : ''}`}
-                    onClick={() => elegirCancion(fav.id)}
-                  >
+                {siguienteTrack ? (
+                  <div className={`up-next-box ${avisoFinProximo ? 'up-next-box--soon' : ''}`}>
                     <img
-                      src={`https://i.ytimg.com/vi/${fav.youtubeId}/mqdefault.jpg`}
+                      src={`https://i.ytimg.com/vi/${siguienteTrack.youtubeId}/mqdefault.jpg`}
                       alt=""
-                      className="mobile-fav-thumb"
-                      loading="lazy"
+                      className="up-next-thumb"
                     />
-                    <span className="sidebar-fav-meta">
-                      <span className="sidebar-fav-title">{fav.titulo}</span>
-                      <span className="sidebar-fav-artist">{fav.artista}</span>
-                    </span>
-                  </button>
-                ))}
+                    <div className="up-next-meta">
+                      <span className="up-next-kicker">
+                        {avisoFinProximo
+                          ? `A continuación en ${segundosRestantes}s`
+                          : 'A continuación'}
+                      </span>
+                      <span className="up-next-title" title={siguienteTrack.titulo}>
+                        {siguienteTrack.titulo}
+                      </span>
+                    </div>
+                    <div className="up-next-actions">
+                      <button
+                        type="button"
+                        className="up-next-btn"
+                        onClick={() => setOffsetSiguiente((n) => n + 1)}
+                        title="Elegir otra sugerencia para después"
+                      >
+                        Otra
+                      </button>
+                      <button
+                        type="button"
+                        className="up-next-btn up-next-btn--play"
+                        onClick={() => elegirCancion(siguienteTrack.id)}
+                        title="Reproducir esta canción ahora"
+                      >
+                        Sonar ya
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </section>
           ) : null}
@@ -766,7 +888,7 @@ export default function App() {
                   ? 'Tus canciones favoritas'
                   : busquedaActiva
                     ? `Resultados para "${busquedaActiva.termino}"`
-                    : 'Recomendado según tus gustos'}
+                    : 'Canciones nuevas para vos'}
               </h3>
               <div className="section-head-right">
                 {vista === 'inicio' && busquedaActiva ? (
@@ -788,11 +910,30 @@ export default function App() {
             </div>
 
             {vista === 'inicio' && !busquedaActiva ? (
-              <CategoryFilter
-                activa={categoria}
-                afinidad={estado.afinidad}
-                onSelect={cambiarCategoria}
-              />
+              <>
+                <div className="mood-bar" role="group" aria-label="Modos de ánimo">
+                  {MODOS_ANIMO.map((modo) => {
+                    const activo = modoAnimo === modo.id;
+                    return (
+                      <button
+                        key={modo.id}
+                        type="button"
+                        className={`mood-pill ${activo ? 'mood-pill--active' : ''}`}
+                        onClick={() => alternarModoAnimo(modo.id)}
+                      >
+                        <span className="mood-dot" aria-hidden="true" />
+                        <span>{modo.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <CategoryFilter
+                  activa={categoria}
+                  afinidad={estado.afinidad}
+                  onSelect={cambiarCategoria}
+                />
+              </>
             ) : null}
 
             {cargando && !actual ? (
@@ -802,6 +943,7 @@ export default function App() {
                 <TrackGrid
                   tracks={listaVisible}
                   actualId={actual?.id}
+                  reproduciendo={reproduciendo}
                   favoritosIds={favoritosIds}
                   onElegir={elegirCancion}
                   onLike={(id) => manejarToggleLike(id)}
@@ -815,7 +957,7 @@ export default function App() {
                     >
                       {verTodos
                         ? 'Mostrar menos (3 filas)'
-                        : `Ver los ${totalVistaInicio} temas`}
+                        : `Ver las ${totalVistaInicio} canciones nuevas`}
                     </button>
                   </div>
                 ) : null}
