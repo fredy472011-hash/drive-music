@@ -5,5 +5,6 @@ public enum Categoria {
     PHONK_HOUSE,
     DARK_PHONK,
     SYNTH_PHONK,
-    MIX_URBANO
+    MIX_URBANO,
+    POP
 }

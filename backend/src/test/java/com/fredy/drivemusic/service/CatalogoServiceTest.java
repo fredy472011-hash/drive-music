@@ -93,4 +93,63 @@ class CatalogoServiceTest {
 
         assertEquals(2, trasLike.afinidad().get(Categoria.MIX_URBANO));
     }
+
+    @Test
+    void permiteCategoriaPop() {
+        TrackEntity track = trackRepository.save(new TrackEntity(
+                "pop-test-1",
+                "34Na4j8AVgA",
+                "The Weeknd - Starboy",
+                "The Weeknd",
+                "TheWeekndVEVO",
+                Categoria.POP,
+                "Pop Test",
+                14,
+                "USUARIO"
+        ));
+
+        EstadoRecomendacion trasLike = service.registrarVoto(
+                "test-user",
+                track.getId(),
+                TipoVoto.LIKE,
+                null,
+                track.getId()
+        );
+
+        assertEquals(2, trasLike.afinidad().get(Categoria.POP));
+    }
+
+    @Test
+    void descubrirMantieneCancionActualSiEstaSonando() {
+        EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
+        String idActual = inicial.actual().id();
+
+        var resp = service.descubrirNuevos("test-user", null, null, idActual);
+
+        assertNotNull(resp.estado().actual());
+        assertEquals(idActual, resp.estado().actual().id());
+    }
+
+    @Test
+    void colaNoRepiteMismoArtistaEnPrimerasDoceTarjetas() {
+        trackRepository.save(new TrackEntity("s1", "aa111111111", "SHADXWBXRN - DYNAMIC", "SHADXWBXRN", "C", Categoria.DRIFT_PHONK, "P", 20, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("s2", "aa222222222", "SHADXWBXRN - KNIGHT", "SHADXWBXRN", "C", Categoria.DRIFT_PHONK, "P", 20, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("s3", "aa333333333", "SHADXWBXRN - BLAST", "SHADXWBXRN", "C", Categoria.DRIFT_PHONK, "P", 20, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("k1", "bb111111111", "KUTE - CAOS", "KUTE", "C", Categoria.SYNTH_PHONK, "P", 19, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("k2", "bb222222222", "KUTE, zxcursed - SHINIGAMI", "KUTE, zxcursed", "C", Categoria.SYNTH_PHONK, "P", 19, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("k3", "bb333333333", "KUTE x RAIZHELL - ANUBIS", "KUTE x RAIZHELL", "C", Categoria.SYNTH_PHONK, "P", 19, "YOUTUBE_API"));
+
+        EstadoRecomendacion estado = service.obtenerEstado("test-user", null, null);
+        long shadxEnTop12 = estado.cola().stream()
+                .limit(12)
+                .filter(t -> CatalogoService.claveArtistaPrincipal(t.artista()).equals("shadxwbxrn"))
+                .count();
+        long kuteEnTop12 = estado.cola().stream()
+                .limit(12)
+                .filter(t -> CatalogoService.claveArtistaPrincipal(t.artista()).equals("kute"))
+                .count();
+
+        assertEquals(1, shadxEnTop12);
+        assertEquals(1, kuteEnTop12);
+    }
 }

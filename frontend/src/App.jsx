@@ -107,12 +107,12 @@ export default function App() {
 
         // Al terminar una canción automáticamente, suma música nueva en segundo plano si hace falta
         if (esFinDeCancion && nuevoEstado.cola.length < 25) {
-          descubrirVideos(categoria, '')
+          descubrirVideos(categoria, '', nuevoEstado.actual?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => ({
                   ...res.estado,
-                  actual: prev.actual,
+                  actual: prev.actual || res.estado.actual,
                 }));
               }
             })
@@ -139,7 +139,7 @@ export default function App() {
     setVista('inicio');
     setCategoria(nuevaCat);
     setAviso('');
-    cargarEstado(nuevaCat, null);
+    cargarEstado(nuevaCat, estado.actual?.id);
   }
 
   async function manejarAgregar(payload) {
@@ -147,7 +147,8 @@ export default function App() {
     setCategoria('');
     setVista('inicio');
     setAviso(`Agregado: ${creado.titulo}`);
-    await cargarEstado('', creado.id);
+    const conservarActual = reproduciendo && estado.actual?.id ? estado.actual.id : creado.id;
+    await cargarEstado('', conservarActual);
   }
 
   async function manejarDescubrir(e) {
@@ -157,8 +158,11 @@ export default function App() {
     setError('');
     setAviso('');
     try {
-      const res = await descubrirVideos(categoria, consulta);
-      setEstado(res.estado);
+      const res = await descubrirVideos(categoria, consulta, estado.actual?.id);
+      setEstado((prev) => ({
+        ...res.estado,
+        actual: prev.actual || res.estado.actual,
+      }));
       setConsulta('');
       setAviso(
         res.nuevosAgregados > 0
@@ -198,6 +202,40 @@ export default function App() {
     setProgreso({ current, duration });
   }, []);
 
+  useEffect(() => {
+    if (!actual || !('mediaSession' in navigator)) return;
+    try {
+      const artwork = `https://i.ytimg.com/vi/${actual.youtubeId}/hqdefault.jpg`;
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title: actual.titulo,
+        artist: actual.artista,
+        album: 'Drive Music',
+        artwork: [
+          { src: artwork, sizes: '480x360', type: 'image/jpeg' },
+        ],
+      });
+      navigator.mediaSession.setActionHandler('play', () => playerRef.current?.togglePlay());
+      navigator.mediaSession.setActionHandler('pause', () => playerRef.current?.togglePlay());
+      navigator.mediaSession.setActionHandler('previoustrack', () => manejarAnterior());
+      navigator.mediaSession.setActionHandler('nexttrack', () => manejarVoto('SKIP'));
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        const offset = details?.seekOffset || 10;
+        playerRef.current?.seekTo(Math.max(0, progreso.current - offset));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        const offset = details?.seekOffset || 10;
+        playerRef.current?.seekTo(Math.min(progreso.duration || progreso.current + offset, progreso.current + offset));
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details?.seekTime === 'number') {
+          playerRef.current?.seekTo(details.seekTime);
+        }
+      });
+    } catch {
+      // Ignorar si el navegador no soporta algún handler de MediaSession
+    }
+  }, [actual, manejarAnterior, manejarVoto, progreso.current, progreso.duration]);
+
   const ambientThumb = actual
     ? `https://i.ytimg.com/vi/${actual.youtubeId}/hqdefault.jpg`
     : '';
@@ -209,7 +247,7 @@ export default function App() {
           <span className="brand-dot" aria-hidden="true" />
           <div>
             <h1>Drive Music</h1>
-            <span className="brand-sub">Phonk &amp; Night Drive</span>
+            <span className="brand-sub">Tu radio inteligente</span>
           </div>
         </div>
 

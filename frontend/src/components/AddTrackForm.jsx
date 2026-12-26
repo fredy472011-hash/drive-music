@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 export default function AddTrackForm({ onAgregar, onCerrar }) {
   const [urlYoutube, setUrlYoutube] = useState('');
-  const [categoria, setCategoria] = useState('MIX_URBANO');
+  const [categoria, setCategoria] = useState('');
   const [etiqueta, setEtiqueta] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
@@ -14,7 +14,7 @@ export default function AddTrackForm({ onAgregar, onCerrar }) {
     setEnviando(true);
     setError('');
     try {
-      await onAgregar({ urlYoutube, categoria, etiqueta });
+      await onAgregar({ urlYoutube, categoria: categoria || null, etiqueta });
       setUrlYoutube('');
       setEtiqueta('');
       if (onCerrar) onCerrar();
@@ -46,11 +46,13 @@ export default function AddTrackForm({ onAgregar, onCerrar }) {
 
       <div className="add-form-row">
         <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+          <option value="">Detectar género automático</option>
+          <option value="POP">Pop</option>
           <option value="MIX_URBANO">Mix / Urbano</option>
+          <option value="SYNTH_PHONK">Synthwave</option>
           <option value="DRIFT_PHONK">Drift Phonk</option>
           <option value="PHONK_HOUSE">Phonk House</option>
           <option value="DARK_PHONK">Dark Phonk</option>
-          <option value="SYNTH_PHONK">Synthwave</option>
         </select>
 
         <input

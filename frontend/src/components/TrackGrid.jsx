@@ -1,4 +1,5 @@
 const ETIQUETA_CAT = {
+  POP: 'Pop',
   DRIFT_PHONK: 'Drift Phonk',
   PHONK_HOUSE: 'Phonk House',
   DARK_PHONK: 'Dark Phonk',

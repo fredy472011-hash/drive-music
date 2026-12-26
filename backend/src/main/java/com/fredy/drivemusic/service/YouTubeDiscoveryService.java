@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -23,7 +24,11 @@ import java.util.UUID;
 @Service
 public class YouTubeDiscoveryService {
 
+    public record ArtistaSemilla(String nombre, Categoria categoria) {}
+
     private record CanalFuente(String channelId, String artistaPorDefecto, Categoria categoria, String etiqueta) {}
+
+    private record EstiloExploracion(String query, Categoria categoria, String etiqueta) {}
 
     private static final List<CanalFuente> CANALES_CURADOS = List.of(
             new CanalFuente("UCjRkBjbbkXF4jQf9DJkKk7Q", "SVRGE", Categoria.DARK_PHONK, "Phonk / Bass"),
@@ -38,14 +43,20 @@ public class YouTubeDiscoveryService {
             Categoria.PHONK_HOUSE, "phonk house bass music",
             Categoria.DARK_PHONK, "dark phonk aggressive music",
             Categoria.SYNTH_PHONK, "synthwave night drive music",
-            Categoria.MIX_URBANO, "hip hop r&b car night drive remix"
+            Categoria.MIX_URBANO, "hip hop r&b car night drive remix",
+            Categoria.POP, "pop hits official music video"
     );
 
-    private static final List<String> ESTILOS_EXPLORACION = List.of(
-            "melodic techno night drive music",
-            "uk garage house night drive",
-            "hip hop r&b remix car music",
-            "future bass electronic driving music"
+    private static final List<EstiloExploracion> ESTILOS_EXPLORACION = List.of(
+            new EstiloExploracion("pop dance hits official audio", Categoria.POP, "Nuevo estilo · Pop"),
+            new EstiloExploracion("synthwave retrowave night drive official", Categoria.SYNTH_PHONK, "Nuevo estilo · Synth"),
+            new EstiloExploracion("hip hop r&b night drive official audio", Categoria.MIX_URBANO, "Nuevo estilo · Urbano"),
+            new EstiloExploracion("melodic house driving music official", Categoria.PHONK_HOUSE, "Nuevo estilo · House")
+    );
+
+    private static final List<String> PALABRAS_BLOQUEADAS = List.of(
+            "#shorts", "1 hour", "2 hours", "3 hours", "10 hours",
+            "full album", "reaction", "tutorial", "karaoke", "type beat"
     );
 
     private final RestClient youtubeWebClient;
@@ -66,13 +77,88 @@ public class YouTubeDiscoveryService {
 
     public record ResultadoDescubrimiento(List<TrackEntity> candidatos, String fuente) {}
 
+    /**
+     * Detecta el género musical usando reglas explícitas y el catálogo público de Deezer.
+     */
+    public Categoria detectarCategoria(String artista, String titulo, Categoria sugerida) {
+        if (sugerida != null) {
+            return sugerida;
+        }
+        String texto = ((artista == null ? "" : artista) + " " + (titulo == null ? "" : titulo))
+                .toLowerCase(Locale.ROOT);
+
+        if (texto.contains("dark phonk")) return Categoria.DARK_PHONK;
+        if (texto.contains("phonk house")) return Categoria.PHONK_HOUSE;
+        if (texto.contains("phonk")) return Categoria.DRIFT_PHONK;
+        if (texto.contains("synthwave") || texto.contains("retrowave")
+                || texto.contains("lofi") || texto.contains("vaporwave")
+                || texto.contains("chillwave")) {
+            return Categoria.SYNTH_PHONK;
+        }
+
+        Categoria desdeDeezer = detectarCategoriaEnDeezer(artista, titulo);
+        if (desdeDeezer != null) {
+            return desdeDeezer;
+        }
+
+        if (texto.contains("rap") || texto.contains("hip hop") || texto.contains("hip-hop")
+                || texto.contains("trap") || texto.contains("reggaeton") || texto.contains("r&b")
+                || texto.contains("urbano") || texto.contains("drill")) {
+            return Categoria.MIX_URBANO;
+        }
+        if (texto.contains("house") || texto.contains("techno") || texto.contains("edm")
+                || texto.contains("electro")) {
+            return Categoria.PHONK_HOUSE;
+        }
+        return Categoria.POP;
+    }
+
+    private Categoria detectarCategoriaEnDeezer(String artista, String titulo) {
+        try {
+            String query = limpiarParaBusqueda(artista + " " + limpiarTituloParaBusqueda(titulo));
+            if (query.isBlank()) return null;
+
+            DeezerTrackSearch search = deezerClient.get()
+                    .uri("/search/track?q={q}&limit=1", query)
+                    .retrieve()
+                    .body(DeezerTrackSearch.class);
+            if (search == null || search.data() == null || search.data().isEmpty()) {
+                return null;
+            }
+            DeezerTrack track = search.data().get(0);
+            if (track.album() == null || track.album().id() <= 0) {
+                return null;
+            }
+
+            DeezerAlbum album = deezerClient.get()
+                    .uri("/album/{id}", track.album().id())
+                    .retrieve()
+                    .body(DeezerAlbum.class);
+            if (album == null || album.genre_id() <= 0) {
+                return null;
+            }
+            return mapearGenreIdDeezer(album.genre_id());
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    static Categoria mapearGenreIdDeezer(int genreId) {
+        return switch (genreId) {
+            case 132, 85, 152, 113 -> Categoria.POP;
+            case 116, 165, 197, 144 -> Categoria.MIX_URBANO;
+            case 106 -> Categoria.SYNTH_PHONK;
+            default -> null;
+        };
+    }
+
     public ResultadoDescubrimiento descubrir(
-            Categoria categoriaPreferida,
-            List<String> artistasFavoritos,
+            Categoria filtroExplicito,
+            List<ArtistaSemilla> semillas,
             String consultaUsuario) {
 
         if (apiActiva()) {
-            List<TrackEntity> desdeApi = buscarConDeezerYYouTube(categoriaPreferida, artistasFavoritos, consultaUsuario);
+            List<TrackEntity> desdeApi = buscarConDeezerYYouTube(filtroExplicito, semillas, consultaUsuario);
             if (!desdeApi.isEmpty()) {
                 String fuente = (consultaUsuario != null && !consultaUsuario.isBlank())
                         ? "YouTube Data API v3"
@@ -81,70 +167,128 @@ public class YouTubeDiscoveryService {
             }
         }
 
-        List<TrackEntity> desdeRss = leerCanalesRss(categoriaPreferida);
+        List<TrackEntity> desdeRss = leerCanalesRss(filtroExplicito);
         return new ResultadoDescubrimiento(desdeRss, "Canales de música");
     }
 
     /**
-     * Descubre temas similares a un artista recién agregado por el usuario.
+     * Descubre hits reales de artistas similares en Deezer y los busca en YouTube con su género real.
      */
-    public List<TrackEntity> descubrirSimilaresParaArtista(String artista, Categoria categoria) {
+    public List<TrackEntity> descubrirSimilaresParaArtista(String artista, Categoria categoriaBase) {
         if (!apiActiva() || artista == null || artista.isBlank()) {
             return List.of();
         }
-        Categoria objetivo = categoria != null ? categoria : Categoria.MIX_URBANO;
-        List<String> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezer(artista));
+        Categoria base = categoriaBase != null ? categoriaBase : detectarCategoria(artista, "", null);
+        List<DeezerArtist> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezerObj(artista));
         Collections.shuffle(relacionados);
 
         List<TrackEntity> resultado = new ArrayList<>();
         Set<String> artistasUsados = new LinkedHashSet<>();
-        artistasUsados.add(artista.toLowerCase());
+        artistasUsados.add(artista.toLowerCase(Locale.ROOT));
 
-        // 2 canciones de artistas similares distintos + 1 canción distinta del mismo artista
-        int limite = Math.min(3, relacionados.size());
+        int limite = Math.min(4, relacionados.size());
         for (int i = 0; i < limite; i++) {
-            String sim = relacionados.get(i);
-            if (artistasUsados.add(sim.toLowerCase())) {
-                List<TrackEntity> hallados = buscarEnYouTubeApi(sim + " official audio", objetivo, 1, "Similar a " + artista);
-                resultado.addAll(hallados);
+            DeezerArtist rel = relacionados.get(i);
+            if (!artistasUsados.add(rel.name().toLowerCase(Locale.ROOT))) continue;
+
+            String hit = obtenerTopTituloDeezer(rel.id());
+            String query = hit != null && !hit.isBlank()
+                    ? rel.name() + " - " + hit + " official"
+                    : rel.name() + " official audio";
+            Categoria catTema = detectarCategoria(rel.name(), hit == null ? "" : hit, null);
+            if (catTema == Categoria.POP && (base == Categoria.DRIFT_PHONK || base == Categoria.DARK_PHONK || base == Categoria.PHONK_HOUSE)) {
+                catTema = base;
+            }
+
+            List<TrackEntity> hallados = buscarEnYouTubeApi(
+                    query,
+                    catTema,
+                    2,
+                    "Similar a " + artista,
+                    rel.name()
+            );
+            if (!hallados.isEmpty()) {
+                resultado.add(hallados.get(0));
             }
         }
+
         if (resultado.isEmpty()) {
-            resultado.addAll(buscarEnYouTubeApi(artista + " remix", objetivo, 3, "Basado en " + artista));
+            resultado.addAll(buscarEnYouTubeApi(artista + " official audio", base, 3, "Basado en " + artista, null));
         }
         return resultado;
     }
 
     private List<TrackEntity> buscarConDeezerYYouTube(
-            Categoria categoria,
-            List<String> artistasFavoritos,
+            Categoria filtroExplicito,
+            List<ArtistaSemilla> semillas,
             String consultaUsuario) {
 
-        Categoria objetivo = categoria != null ? categoria : Categoria.DRIFT_PHONK;
-
         if (consultaUsuario != null && !consultaUsuario.isBlank()) {
-            return buscarEnYouTubeApi(consultaUsuario.trim(), objetivo, 6, "Búsqueda");
+            String query = consultaUsuario.trim();
+            List<TrackEntity> crudos = buscarEnYouTubeApi(
+                    query,
+                    filtroExplicito != null ? filtroExplicito : Categoria.POP,
+                    6,
+                    "Búsqueda",
+                    null
+            );
+            if (filtroExplicito != null) {
+                return crudos;
+            }
+            return crudos.stream()
+                    .map(t -> new TrackEntity(
+                            t.getId(),
+                            t.getYoutubeId(),
+                            t.getTitulo(),
+                            t.getArtista(),
+                            t.getCanal(),
+                            detectarCategoria(t.getArtista(), t.getTitulo(), null),
+                            t.getEtiqueta(),
+                            t.getPuntajeBase(),
+                            t.getOrigen()
+                    ))
+                    .toList();
         }
 
         List<TrackEntity> acumulados = new ArrayList<>();
         Set<String> artistasConsultados = new LinkedHashSet<>();
 
-        if (artistasFavoritos != null && !artistasFavoritos.isEmpty()) {
-            // Tomamos hasta 3 artistas distintos de tus gustos (mezclados para variar)
-            List<String> pool = new ArrayList<>(artistasFavoritos);
-            Collections.shuffle(pool);
-            int maxBases = Math.min(3, pool.size());
+        if (semillas != null && !semillas.isEmpty()) {
+            // La semilla #1 (la más reciente) SIEMPRE entra para respetar tu último Me gusta o URL
+            List<ArtistaSemilla> seleccion = new ArrayList<>();
+            seleccion.add(semillas.get(0));
+            if (semillas.size() > 1) {
+                List<ArtistaSemilla> resto = new ArrayList<>(semillas.subList(1, semillas.size()));
+                Collections.shuffle(resto);
+                for (int i = 0; i < Math.min(2, resto.size()); i++) {
+                    seleccion.add(resto.get(i));
+                }
+            }
 
-            for (int i = 0; i < maxBases; i++) {
-                String base = pool.get(i);
-                List<String> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezer(base));
+            for (ArtistaSemilla semilla : seleccion) {
+                List<DeezerArtist> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezerObj(semilla.nombre()));
                 Collections.shuffle(relacionados);
+                Categoria catBase = filtroExplicito != null ? filtroExplicito : semilla.categoria();
 
                 int tomados = 0;
-                for (String sim : relacionados) {
-                    if (artistasConsultados.add(sim.toLowerCase())) {
-                        // Solo 1 tema por artista similar para evitar listas repetidas de un mismo autor
-                        acumulados.addAll(buscarEnYouTubeApi(sim + " music", objetivo, 1, "Para vos · " + base));
+                for (DeezerArtist rel : relacionados) {
+                    if (!artistasConsultados.add(rel.name().toLowerCase(Locale.ROOT))) continue;
+
+                    String hit = obtenerTopTituloDeezer(rel.id());
+                    String query = hit != null && !hit.isBlank()
+                            ? rel.name() + " - " + hit + " official"
+                            : rel.name() + " music";
+                    Categoria catReal = filtroExplicito != null ? filtroExplicito : catBase;
+
+                    List<TrackEntity> hallados = buscarEnYouTubeApi(
+                            query,
+                            catReal,
+                            2,
+                            "Para vos · " + semilla.nombre(),
+                            rel.name()
+                    );
+                    if (!hallados.isEmpty()) {
+                        acumulados.add(hallados.get(0));
                         tomados++;
                         if (tomados >= 2) break;
                     }
@@ -152,20 +296,33 @@ public class YouTubeDiscoveryService {
             }
         }
 
-        // Sumamos 1 estilo nuevo de exploración para no encerrarte en un solo género
-        List<String> estilos = new ArrayList<>(ESTILOS_EXPLORACION);
+        // Sumamos 2 temas de exploración de un estilo distinto para variedad real
+        List<EstiloExploracion> estilos = new ArrayList<>(ESTILOS_EXPLORACION.stream()
+                .filter(e -> filtroExplicito == null || e.categoria() == filtroExplicito)
+                .toList());
+        if (estilos.isEmpty()) {
+            estilos.addAll(ESTILOS_EXPLORACION);
+        }
         Collections.shuffle(estilos);
-        acumulados.addAll(buscarEnYouTubeApi(estilos.get(0), Categoria.MIX_URBANO, 2, "Nuevo estilo"));
+        EstiloExploracion exploracion = estilos.get(0);
+        acumulados.addAll(buscarEnYouTubeApi(
+                exploracion.query(),
+                filtroExplicito != null ? filtroExplicito : exploracion.categoria(),
+                2,
+                exploracion.etiqueta(),
+                null
+        ));
 
         if (acumulados.isEmpty()) {
-            acumulados.addAll(buscarEnYouTubeApi(QUERIES_API.get(objetivo), objetivo, 6, "Recomendado"));
+            Categoria obj = filtroExplicito != null ? filtroExplicito : Categoria.POP;
+            acumulados.addAll(buscarEnYouTubeApi(QUERIES_API.get(obj), obj, 6, "Recomendado", null));
         }
 
         Collections.shuffle(acumulados);
         return acumulados;
     }
 
-    List<String> buscarArtistasSimilaresDeezer(String nombreArtista) {
+    List<DeezerArtist> buscarArtistasSimilaresDeezerObj(String nombreArtista) {
         try {
             DeezerArtistSearch search = deezerClient.get()
                     .uri("/search/artist?q={q}&limit=1", nombreArtista)
@@ -177,20 +334,41 @@ public class YouTubeDiscoveryService {
 
             long artistId = search.data().get(0).id();
             DeezerArtistSearch related = deezerClient.get()
-                    .uri("/artist/{id}/related?limit=10", artistId)
+                    .uri("/artist/{id}/related?limit=12", artistId)
                     .retrieve()
                     .body(DeezerArtistSearch.class);
             if (related == null || related.data() == null) {
                 return List.of();
             }
-
-            return related.data().stream().map(DeezerArtist::name).toList();
+            return related.data();
         } catch (Exception ex) {
             return List.of();
         }
     }
 
-    private List<TrackEntity> buscarEnYouTubeApi(String query, Categoria objetivo, int maxResults, String etiqueta) {
+    private String obtenerTopTituloDeezer(long artistId) {
+        try {
+            DeezerTrackSearch top = deezerClient.get()
+                    .uri("/artist/{id}/top?limit=5", artistId)
+                    .retrieve()
+                    .body(DeezerTrackSearch.class);
+            if (top == null || top.data() == null || top.data().isEmpty()) {
+                return null;
+            }
+            List<DeezerTrack> lista = new ArrayList<>(top.data());
+            Collections.shuffle(lista);
+            return lista.get(0).title();
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private List<TrackEntity> buscarEnYouTubeApi(
+            String query,
+            Categoria objetivo,
+            int maxResults,
+            String etiqueta,
+            String artistaForzado) {
         try {
             YouTubeSearchResponse resp = youtubeApiClient.get()
                     .uri(uriBuilder -> uriBuilder
@@ -214,10 +392,13 @@ public class YouTubeDiscoveryService {
             for (SearchItem item : resp.items()) {
                 if (item.id() == null || item.id().videoId() == null || item.snippet() == null) continue;
                 String titulo = limpiarHtml(item.snippet().title());
-                if (titulo.toLowerCase().contains("#shorts")) continue;
+                if (esVideoNoDeseado(titulo)) continue;
 
                 String canal = limpiarHtml(item.snippet().channelTitle());
-                String artista = extraerArtistaDeTitulo(titulo, canal);
+                String artista = (artistaForzado != null && !artistaForzado.isBlank())
+                        ? artistaForzado.trim()
+                        : extraerArtistaDeTitulo(titulo, canal);
+
                 lista.add(new TrackEntity(
                         "yt-" + UUID.randomUUID().toString().substring(0, 8),
                         item.id().videoId(),
@@ -276,8 +457,8 @@ public class YouTubeDiscoveryService {
                 String videoId = textoTag(entry, "yt:videoId");
                 String titulo = textoTag(entry, "title");
                 if (videoId == null || titulo == null) continue;
-                String lower = titulo.toLowerCase();
-                if (lower.contains("#shorts") || lower.contains("christmas") || lower.contains("holiday")) {
+                String lower = titulo.toLowerCase(Locale.ROOT);
+                if (esVideoNoDeseado(titulo) || lower.contains("christmas") || lower.contains("holiday")) {
                     continue;
                 }
 
@@ -300,6 +481,15 @@ public class YouTubeDiscoveryService {
         }
     }
 
+    private boolean esVideoNoDeseado(String titulo) {
+        if (titulo == null) return true;
+        String lower = titulo.toLowerCase(Locale.ROOT);
+        for (String palabra : PALABRAS_BLOQUEADAS) {
+            if (lower.contains(palabra)) return true;
+        }
+        return false;
+    }
+
     static String extraerArtistaDeTitulo(String titulo, String fallback) {
         if (titulo != null && titulo.contains(" - ")) {
             String parte = titulo.split(" - ", 2)[0].trim();
@@ -308,6 +498,24 @@ public class YouTubeDiscoveryService {
             }
         }
         return (fallback == null || fallback.isBlank()) ? "Varios" : fallback;
+    }
+
+    private String limpiarTituloParaBusqueda(String titulo) {
+        if (titulo == null) return "";
+        String limpio = titulo;
+        if (limpio.contains(" - ")) {
+            limpio = limpio.split(" - ", 2)[1];
+        }
+        return limpio
+                .replaceAll("\\([^)]*\\)", " ")
+                .replaceAll("\\[[^]]*\\]", " ")
+                .replaceAll("(?i)(official|music video|lyric video|lyrics|audio|hd|4k|vevo)", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private String limpiarParaBusqueda(String texto) {
+        return texto == null ? "" : texto.replaceAll("\\s+", " ").trim();
     }
 
     private String textoTag(Element parent, String tag) {
@@ -331,9 +539,17 @@ public class YouTubeDiscoveryService {
                 .replace("&gt;", ">");
     }
 
+    record DeezerArtist(long id, String name) {}
+
     private record DeezerArtistSearch(List<DeezerArtist> data) {}
 
-    private record DeezerArtist(long id, String name) {}
+    private record DeezerTrackSearch(List<DeezerTrack> data) {}
+
+    private record DeezerTrack(String title, DeezerAlbumRef album) {}
+
+    private record DeezerAlbumRef(long id) {}
+
+    private record DeezerAlbum(int genre_id) {}
 
     private record YouTubeSearchResponse(List<SearchItem> items) {}
 

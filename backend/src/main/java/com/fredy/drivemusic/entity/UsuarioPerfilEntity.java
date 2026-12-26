@@ -38,6 +38,9 @@ public class UsuarioPerfilEntity {
     @Column(name = "afinidad_urbano", nullable = false, columnDefinition = "integer default 0 not null")
     private int afinidadUrbano = 0;
 
+    @Column(name = "afinidad_pop", nullable = false, columnDefinition = "integer default 0 not null")
+    private int afinidadPop = 0;
+
     protected UsuarioPerfilEntity() {
     }
 
@@ -55,6 +58,7 @@ public class UsuarioPerfilEntity {
             case DARK_PHONK -> afinidadDark;
             case SYNTH_PHONK -> afinidadSynth;
             case MIX_URBANO -> afinidadUrbano;
+            case POP -> afinidadPop;
         };
     }
 
@@ -65,6 +69,7 @@ public class UsuarioPerfilEntity {
             case DARK_PHONK -> afinidadDark = limitar(afinidadDark + delta);
             case SYNTH_PHONK -> afinidadSynth = limitar(afinidadSynth + delta);
             case MIX_URBANO -> afinidadUrbano = limitar(afinidadUrbano + delta);
+            case POP -> afinidadPop = limitar(afinidadPop + delta);
         }
     }
 

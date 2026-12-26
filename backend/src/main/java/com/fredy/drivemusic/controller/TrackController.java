@@ -81,11 +81,13 @@ public class TrackController {
     public DescubrirResponse descubrir(
             Authentication authentication,
             @RequestParam(required = false) Categoria categoria,
-            @RequestParam(required = false) String consulta) {
+            @RequestParam(required = false) String consulta,
+            @RequestParam(required = false) String actualId) {
         return catalogoService.descubrirNuevos(
                 AuthController.resolverUsuarioId(authentication),
                 categoria,
-                consulta
+                consulta,
+                actualId
         );
     }
 }

@@ -18,12 +18,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
@@ -89,6 +94,11 @@ public class CatalogoService {
     private void asegurarEsquemaCompatible() {
         try {
             jdbcTemplate.execute("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_urbano integer DEFAULT 0 NOT NULL");
+        } catch (Exception ignored) {
+            // Ignorar si el motor de BD tiene sintaxis distinta y la columna ya fue creada por JPA
+        }
+        try {
+            jdbcTemplate.execute("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_pop integer DEFAULT 0 NOT NULL");
         } catch (Exception ignored) {
             // Ignorar si el motor de BD tiene sintaxis distinta y la columna ya fue creada por JPA
         }
@@ -180,6 +190,7 @@ public class CatalogoService {
             }
 
             String artista = YouTubeDiscoveryService.extraerArtistaDeTitulo(titulo, canal);
+            Categoria catFinal = discoveryService.detectarCategoria(artista, titulo, request.categoria());
             String etiqueta = (request.etiqueta() == null || request.etiqueta().isBlank())
                     ? "Tu música"
                     : request.etiqueta().trim();
@@ -190,7 +201,7 @@ public class CatalogoService {
                     titulo,
                     artista,
                     canal,
-                    request.categoria(),
+                    catFinal,
                     etiqueta,
                     16,
                     "USUARIO"
@@ -219,14 +230,18 @@ public class CatalogoService {
 
     @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta) {
+        return descubrirNuevos(usuarioId, filtro, consulta, null);
+    }
+
+    @Transactional
+    public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta, String actualId) {
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
         List<TrackEntity> todos = trackRepository.findAll();
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
 
-        List<String> artistasFav = extraerArtistasFavoritos(todos, interacciones);
-        Categoria categoriaObjetivo = filtro != null ? filtro : categoriaFavorita(perfil);
+        List<YouTubeDiscoveryService.ArtistaSemilla> semillas = extraerSemillasRecientes(todos, interacciones, filtro);
 
-        var resultado = discoveryService.descubrir(categoriaObjetivo, artistasFav, consulta);
+        var resultado = discoveryService.descubrir(filtro, semillas, consulta);
 
         int agregados = 0;
         String primerNuevoId = null;
@@ -242,7 +257,8 @@ public class CatalogoService {
             }
         }
 
-        EstadoRecomendacion estado = construirEstado(perfil, filtro, primerNuevoId, null);
+        String idConservar = (actualId != null && !actualId.isBlank()) ? actualId : primerNuevoId;
+        EstadoRecomendacion estado = construirEstado(perfil, filtro, idConservar, null);
         return new DescubrirResponse(agregados, resultado.fuente(), estado);
     }
 
@@ -288,22 +304,33 @@ public class CatalogoService {
 
         List<TrackEntity> todos = trackRepository.findAll();
         Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
+        Map<Categoria, Integer> bonoRecienteCat = calcularBonoRecientePorCategoria(todos, interacciones);
         List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
+        Instant ahora = Instant.now();
 
         List<TrackEntity> ordenados = todos.stream()
                 .filter(t -> !bloqueados.contains(t.getId()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
                 .sorted(Comparator.comparingInt((TrackEntity t) ->
-                        calcularPuntaje(t, perfil, afinidadArtista, vistos)).reversed())
+                        calcularPuntaje(t, perfil, afinidadArtista, bonoRecienteCat, vistos, ahora)).reversed()
+                        .thenComparing(TrackEntity::getCreadoEn, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
 
         List<TrackEntity> candidatos = diversificarCola(ordenados);
 
         Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
 
+        TrackEntity actual = null;
+        if (actualId != null && !actualId.isBlank() && !bloqueados.contains(actualId)) {
+            actual = todos.stream()
+                    .filter(t -> t.getId().equals(actualId))
+                    .findFirst()
+                    .orElse(null);
+        }
+
         if (candidatos.isEmpty()) {
             return new EstadoRecomendacion(
-                    null,
+                    actual != null ? toDto(actual) : null,
                     List.of(),
                     extraerFavoritos(todos, favoritosIds, bloqueados),
                     mapaAfinidad,
@@ -311,14 +338,6 @@ public class CatalogoService {
                     todos.size(),
                     discoveryService.apiActiva()
             );
-        }
-
-        TrackEntity actual = null;
-        if (actualId != null && !actualId.isBlank()) {
-            actual = candidatos.stream()
-                    .filter(t -> t.getId().equals(actualId))
-                    .findFirst()
-                    .orElse(null);
         }
 
         if (actual == null && excluirId != null) {
@@ -332,7 +351,6 @@ public class CatalogoService {
             actual = candidatos.get(0);
         }
 
-        String elegidoId = actual.getId();
         List<Track> listaEstable = candidatos.stream()
                 .map(this::toDto)
                 .toList();
@@ -387,27 +405,110 @@ public class CatalogoService {
                 .toList();
     }
 
+    private List<YouTubeDiscoveryService.ArtistaSemilla> extraerSemillasRecientes(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones,
+            Categoria filtro) {
+        Map<String, TrackEntity> porId = new HashMap<>();
+        for (TrackEntity t : todos) {
+            porId.put(t.getId(), t);
+        }
+
+        Map<String, YouTubeDiscoveryService.ArtistaSemilla> semillas = new LinkedHashMap<>();
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() != TipoVoto.LIKE) continue;
+            TrackEntity track = porId.get(inter.getTrackId());
+            if (track == null) continue;
+            if (filtro != null && track.getCategoria() != filtro) continue;
+
+            String clave = claveArtistaPrincipal(track.getArtista());
+            semillas.putIfAbsent(clave, new YouTubeDiscoveryService.ArtistaSemilla(track.getArtista(), track.getCategoria()));
+            if (semillas.size() >= 6) break;
+        }
+
+        if (semillas.isEmpty()) {
+            todos.stream()
+                    .filter(t -> "USUARIO".equalsIgnoreCase(t.getOrigen()))
+                    .filter(t -> filtro == null || t.getCategoria() == filtro)
+                    .sorted(Comparator.comparing(TrackEntity::getCreadoEn, Comparator.nullsLast(Comparator.reverseOrder())))
+                    .forEach(t -> semillas.putIfAbsent(
+                            claveArtistaPrincipal(t.getArtista()),
+                            new YouTubeDiscoveryService.ArtistaSemilla(t.getArtista(), t.getCategoria())
+                    ));
+        }
+
+        return new ArrayList<>(semillas.values());
+    }
+
+    private Map<Categoria, Integer> calcularBonoRecientePorCategoria(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones) {
+        Map<String, Categoria> catPorTrack = new HashMap<>();
+        for (TrackEntity t : todos) {
+            catPorTrack.put(t.getId(), t.getCategoria());
+        }
+
+        Map<Categoria, Integer> bono = new EnumMap<>(Categoria.class);
+        int contados = 0;
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() != TipoVoto.LIKE) continue;
+            Categoria cat = catPorTrack.get(inter.getTrackId());
+            if (cat == null) continue;
+            bono.merge(cat, 18, (a, b) -> Math.min(54, a + b));
+            contados++;
+            if (contados >= 6) break;
+        }
+        return bono;
+    }
+
     private List<TrackEntity> diversificarCola(List<TrackEntity> ordenados) {
         if (ordenados.size() <= 2) return ordenados;
-        List<TrackEntity> pendientes = new java.util.ArrayList<>(ordenados);
-        List<TrackEntity> resultado = new java.util.ArrayList<>(ordenados.size());
+        List<TrackEntity> pendientes = new ArrayList<>(ordenados);
+        List<TrackEntity> resultado = new ArrayList<>(ordenados.size());
+        Set<String> artistasTop12 = new HashSet<>();
         String ultimoArtista = null;
         Categoria ultimaCategoria = null;
 
         while (!pendientes.isEmpty()) {
+            boolean enTop12 = resultado.size() < 12;
             int elegidoIdx = -1;
-            // Priorizamos cambiar tanto de artista como de subgénero cuando sea posible
-            for (int i = 0; i < pendientes.size(); i++) {
-                TrackEntity t = pendientes.get(i);
-                if (!t.getArtista().equalsIgnoreCase(ultimoArtista) && t.getCategoria() != ultimaCategoria) {
-                    elegidoIdx = i;
-                    break;
+
+            if (enTop12) {
+                // Priorizamos artista NO repetido en el top 12 y categoría distinta a la anterior
+                for (int i = 0; i < pendientes.size(); i++) {
+                    TrackEntity t = pendientes.get(i);
+                    String clave = claveArtistaPrincipal(t.getArtista());
+                    if (!artistasTop12.contains(clave) && t.getCategoria() != ultimaCategoria) {
+                        elegidoIdx = i;
+                        break;
+                    }
+                }
+                // Si no, artista NO repetido en el top 12 aunque repita categoría
+                if (elegidoIdx == -1) {
+                    for (int i = 0; i < pendientes.size(); i++) {
+                        String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
+                        if (!artistasTop12.contains(clave)) {
+                            elegidoIdx = i;
+                            break;
+                        }
+                    }
                 }
             }
-            // Si no, al menos cambiar de artista
+
             if (elegidoIdx == -1) {
                 for (int i = 0; i < pendientes.size(); i++) {
-                    if (!pendientes.get(i).getArtista().equalsIgnoreCase(ultimoArtista)) {
+                    TrackEntity t = pendientes.get(i);
+                    String clave = claveArtistaPrincipal(t.getArtista());
+                    if (!clave.equals(ultimoArtista) && t.getCategoria() != ultimaCategoria) {
+                        elegidoIdx = i;
+                        break;
+                    }
+                }
+            }
+            if (elegidoIdx == -1) {
+                for (int i = 0; i < pendientes.size(); i++) {
+                    String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
+                    if (!clave.equals(ultimoArtista)) {
                         elegidoIdx = i;
                         break;
                     }
@@ -416,35 +517,51 @@ public class CatalogoService {
             if (elegidoIdx == -1) elegidoIdx = 0;
 
             TrackEntity elegido = pendientes.remove(elegidoIdx);
+            String claveElegido = claveArtistaPrincipal(elegido.getArtista());
+            if (enTop12) {
+                artistasTop12.add(claveElegido);
+            }
             resultado.add(elegido);
-            ultimoArtista = elegido.getArtista();
+            ultimoArtista = claveElegido;
             ultimaCategoria = elegido.getCategoria();
         }
         return resultado;
+    }
+
+    static String claveArtistaPrincipal(String artista) {
+        if (artista == null || artista.isBlank()) return "varios";
+        String norm = artista.toLowerCase(Locale.ROOT).trim();
+        for (String sep : new String[]{",", " x ", " feat", " ft.", " & ", " / "}) {
+            int idx = norm.indexOf(sep);
+            if (idx > 0) {
+                norm = norm.substring(0, idx).trim();
+            }
+        }
+        return norm;
     }
 
     private int calcularPuntaje(
             TrackEntity track,
             UsuarioPerfilEntity perfil,
             Map<String, Integer> afinidadArtista,
-            Set<String> vistos) {
-        int pesoCategoria = perfil.obtenerAfinidad(track.getCategoria()) * 10;
-        int pesoArtista = afinidadArtista.getOrDefault(track.getArtista(), 0) * 15;
+            Map<Categoria, Integer> bonoRecienteCat,
+            Set<String> vistos,
+            Instant ahora) {
+        int pesoCategoria = Math.min(perfil.obtenerAfinidad(track.getCategoria()), 10) * 5;
+        int pesoReciente = bonoRecienteCat.getOrDefault(track.getCategoria(), 0);
+        int pesoArtista = Math.min(afinidadArtista.getOrDefault(track.getArtista(), 0), 9) * 8;
+        int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
         int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;
-        return track.getPuntajeBase() + pesoCategoria + pesoArtista + penalizacionVisto;
+        return track.getPuntajeBase() + pesoCategoria + pesoReciente + pesoArtista + bonoFrescura + penalizacionVisto;
     }
 
-    private Categoria categoriaFavorita(UsuarioPerfilEntity perfil) {
-        Categoria mejor = Categoria.DRIFT_PHONK;
-        int max = Integer.MIN_VALUE;
-        for (Categoria c : Categoria.values()) {
-            int val = perfil.obtenerAfinidad(c);
-            if (val > max) {
-                max = val;
-                mejor = c;
-            }
-        }
-        return max == 0 ? null : mejor;
+    private int calcularBonoFrescura(Instant creadoEn, Instant ahora) {
+        if (creadoEn == null) return 0;
+        long minutos = Duration.between(creadoEn, ahora).toMinutes();
+        if (minutos < 20) return 55;
+        if (minutos < 180) return 28;
+        if (minutos < 1440) return 12;
+        return 0;
     }
 
     private Map<Categoria, Integer> mapaAfinidad(UsuarioPerfilEntity perfil) {

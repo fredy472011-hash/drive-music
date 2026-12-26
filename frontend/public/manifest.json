@@ -1,0 +1,16 @@
+{
+  "name": "Drive Music",
+  "short_name": "Drive Music",
+  "description": "Tu radio musical inteligente con recomendaciones según tus gustos.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070709",
+  "theme_color": "#ef233c",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
