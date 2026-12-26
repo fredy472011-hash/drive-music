@@ -347,36 +347,36 @@ select {
 
 .btn-like {
   padding: 10px 18px;
-  border: 1px solid transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 999px;
-  background: var(--accent);
+  background: #23232e;
   color: #ffffff;
   font-weight: 700;
   font-size: 0.86rem;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 4px 16px rgba(239, 35, 60, 0.3);
+  box-shadow: none;
   transition: background 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.15s var(--ease), box-shadow 0.18s var(--ease);
 }
 
 .btn-like:hover:not(:disabled) {
-  background: #ff475e;
+  background: #2f2f3d;
+  border-color: rgba(255, 255, 255, 0.28);
   transform: translateY(-1px) scale(1.02);
-  box-shadow: 0 6px 20px rgba(239, 35, 60, 0.42);
 }
 
 .btn-like--active {
-  background: #6e0b1c;
-  border-color: #be123c;
-  color: #ffe4e6;
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+  background: #146c32;
+  border-color: #1db954;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(29, 185, 84, 0.25);
 }
 
 .btn-like--active:hover:not(:disabled) {
-  background: #9f1239;
-  border-color: #fb7185;
+  background: #198f42;
+  border-color: #1ed760;
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(159, 18, 57, 0.4);
+  box-shadow: 0 4px 16px rgba(29, 185, 84, 0.36);
 }
 
 .hero-expanded-header,
@@ -816,32 +816,33 @@ select {
   border-radius: 50%;
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.5);
   font-size: 1rem;
   cursor: pointer;
   display: grid;
   place-items: center;
   flex-shrink: 0;
+  box-shadow: none;
   transition: color 0.18s var(--ease), background 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.15s var(--ease);
 }
 
 .icon-heart:hover {
-  color: #ff475e;
-  background: rgba(239, 35, 60, 0.14);
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.09);
   transform: scale(1.1);
 }
 
 .icon-heart--active {
-  color: #be123c;
-  background: rgba(110, 11, 28, 0.55);
-  border-color: #be123c;
-  box-shadow: 0 0 10px rgba(190, 18, 60, 0.28);
+  color: #18a84b;
+  background: rgba(20, 108, 50, 0.26);
+  border-color: rgba(29, 185, 84, 0.55);
+  box-shadow: 0 0 10px rgba(29, 185, 84, 0.22);
 }
 
 .icon-heart--active:hover {
-  color: #fda4af;
-  background: rgba(159, 18, 57, 0.42);
-  border-color: #fb7185;
+  color: #1ed760;
+  background: rgba(29, 185, 84, 0.34);
+  border-color: #1ed760;
   transform: scale(1.08);
 }
 
@@ -929,27 +930,30 @@ select {
   height: 32px;
   display: grid;
   place-items: center;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.5);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
   flex-shrink: 0;
 }
 
 .pb-like:hover {
-  color: #ff475e;
-  background: rgba(239, 35, 60, 0.14);
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.09);
   transform: scale(1.1);
 }
 
 .pb-like--active {
-  color: #be123c;
-  background: rgba(110, 11, 28, 0.55);
-  border-color: #be123c;
-  box-shadow: 0 0 10px rgba(190, 18, 60, 0.28);
+  color: #18a84b;
+  background: rgba(20, 108, 50, 0.26);
+  border-color: rgba(29, 185, 84, 0.55);
+  box-shadow: 0 0 10px rgba(29, 185, 84, 0.22);
 }
 
 .pb-like--active:hover {
-  color: #fda4af;
-  background: rgba(159, 18, 57, 0.42);
-  border-color: #fb7185;
+  color: #1ed760;
+  background: rgba(29, 185, 84, 0.34);
+  border-color: #1ed760;
   transform: scale(1.08);
 }
 
