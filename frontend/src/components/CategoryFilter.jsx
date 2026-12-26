@@ -4,6 +4,7 @@ export const CATEGORIAS = [
   { id: 'PHONK_HOUSE', label: 'Phonk House' },
   { id: 'DARK_PHONK', label: 'Dark Phonk' },
   { id: 'SYNTH_PHONK', label: 'Synthwave' },
+  { id: 'MIX_URBANO', label: 'Mix / Urbano' },
 ];
 
 export default function CategoryFilter({ activa, afinidad, onSelect }) {

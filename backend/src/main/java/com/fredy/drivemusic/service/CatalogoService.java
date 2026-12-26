@@ -136,51 +136,67 @@ public class CatalogoService {
     }
 
     @Transactional
-    public Track agregarDesdeUrl(AgregarTrackRequest request) {
+    public Track agregarDesdeUrl(String usuarioId, AgregarTrackRequest request) {
         String youtubeId = extraerYoutubeId(request.urlYoutube().trim());
 
-        var existente = trackRepository.findByYoutubeId(youtubeId);
-        if (existente.isPresent()) {
-            return toDto(existente.get());
-        }
+        TrackEntity guardada = trackRepository.findByYoutubeId(youtubeId).orElse(null);
+        if (guardada == null) {
+            String titulo = "Track de YouTube (" + youtubeId + ")";
+            String canal = "YouTube";
 
-        String titulo = "Track de YouTube (" + youtubeId + ")";
-        String canal = "YouTube";
-
-        try {
-            OEmbedResponse meta = oembedClient.get()
-                    .uri("/oembed?url=https://www.youtube.com/watch?v={id}&format=json", youtubeId)
-                    .retrieve()
-                    .body(OEmbedResponse.class);
-            if (meta != null) {
-                if (meta.title() != null && !meta.title().isBlank()) {
-                    titulo = meta.title();
+            try {
+                OEmbedResponse meta = oembedClient.get()
+                        .uri("/oembed?url=https://www.youtube.com/watch?v={id}&format=json", youtubeId)
+                        .retrieve()
+                        .body(OEmbedResponse.class);
+                if (meta != null) {
+                    if (meta.title() != null && !meta.title().isBlank()) {
+                        titulo = meta.title();
+                    }
+                    if (meta.author_name() != null && !meta.author_name().isBlank()) {
+                        canal = meta.author_name();
+                    }
                 }
-                if (meta.author_name() != null && !meta.author_name().isBlank()) {
-                    canal = meta.author_name();
-                }
+            } catch (Exception ignored) {
+                // Conservamos el título por defecto si oEmbed falla
             }
-        } catch (Exception ignored) {
-            // Conservamos el título por defecto si oEmbed falla
+
+            String artista = YouTubeDiscoveryService.extraerArtistaDeTitulo(titulo, canal);
+            String etiqueta = (request.etiqueta() == null || request.etiqueta().isBlank())
+                    ? "Tu música"
+                    : request.etiqueta().trim();
+
+            guardada = trackRepository.save(new TrackEntity(
+                    "u-" + UUID.randomUUID().toString().substring(0, 8),
+                    youtubeId,
+                    titulo,
+                    artista,
+                    canal,
+                    request.categoria(),
+                    etiqueta,
+                    16,
+                    "USUARIO"
+            ));
         }
 
-        String artista = YouTubeDiscoveryService.extraerArtistaDeTitulo(titulo, canal);
-        String etiqueta = (request.etiqueta() == null || request.etiqueta().isBlank())
-                ? "Tu música"
-                : request.etiqueta().trim();
+        // Si agregás una canción por URL, cuenta como gusto tuyo y busca similares reales
+        UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
+        interaccionRepository.save(new InteraccionEntity(perfil.getId(), guardada.getId(), TipoVoto.LIKE));
+        perfil.ajustarAfinidad(guardada.getCategoria(), 2);
+        perfilRepository.save(perfil);
 
-        TrackEntity entidad = new TrackEntity(
-                "u-" + UUID.randomUUID().toString().substring(0, 8),
-                youtubeId,
-                titulo,
-                artista,
-                canal,
-                request.categoria(),
-                etiqueta,
-                16,
-                "USUARIO"
+        List<TrackEntity> similares = discoveryService.descubrirSimilaresParaArtista(
+                guardada.getArtista(),
+                guardada.getCategoria()
         );
-        return toDto(trackRepository.save(entidad));
+        Set<String> vistosEnLote = new HashSet<>();
+        for (TrackEntity sim : similares) {
+            if (vistosEnLote.add(sim.getYoutubeId()) && !trackRepository.existsByYoutubeId(sim.getYoutubeId())) {
+                trackRepository.save(sim);
+            }
+        }
+
+        return toDto(guardada);
     }
 
     @Transactional
@@ -256,12 +272,14 @@ public class CatalogoService {
         Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
         List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
 
-        List<TrackEntity> candidatos = todos.stream()
+        List<TrackEntity> ordenados = todos.stream()
                 .filter(t -> !bloqueados.contains(t.getId()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
                 .sorted(Comparator.comparingInt((TrackEntity t) ->
                         calcularPuntaje(t, perfil, afinidadArtista, vistos)).reversed())
                 .toList();
+
+        List<TrackEntity> candidatos = diversificarCola(ordenados);
 
         Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
 
@@ -297,14 +315,13 @@ public class CatalogoService {
         }
 
         String elegidoId = actual.getId();
-        List<Track> cola = candidatos.stream()
-                .filter(t -> !t.getId().equals(elegidoId))
+        List<Track> listaEstable = candidatos.stream()
                 .map(this::toDto)
                 .toList();
 
         return new EstadoRecomendacion(
                 toDto(actual),
-                cola,
+                listaEstable,
                 extraerFavoritos(todos, favoritosIds, bloqueados),
                 mapaAfinidad,
                 artistasFavoritos,
@@ -352,6 +369,42 @@ public class CatalogoService {
                 .toList();
     }
 
+    private List<TrackEntity> diversificarCola(List<TrackEntity> ordenados) {
+        if (ordenados.size() <= 2) return ordenados;
+        List<TrackEntity> pendientes = new java.util.ArrayList<>(ordenados);
+        List<TrackEntity> resultado = new java.util.ArrayList<>(ordenados.size());
+        String ultimoArtista = null;
+        Categoria ultimaCategoria = null;
+
+        while (!pendientes.isEmpty()) {
+            int elegidoIdx = -1;
+            // Priorizamos cambiar tanto de artista como de subgénero cuando sea posible
+            for (int i = 0; i < pendientes.size(); i++) {
+                TrackEntity t = pendientes.get(i);
+                if (!t.getArtista().equalsIgnoreCase(ultimoArtista) && t.getCategoria() != ultimaCategoria) {
+                    elegidoIdx = i;
+                    break;
+                }
+            }
+            // Si no, al menos cambiar de artista
+            if (elegidoIdx == -1) {
+                for (int i = 0; i < pendientes.size(); i++) {
+                    if (!pendientes.get(i).getArtista().equalsIgnoreCase(ultimoArtista)) {
+                        elegidoIdx = i;
+                        break;
+                    }
+                }
+            }
+            if (elegidoIdx == -1) elegidoIdx = 0;
+
+            TrackEntity elegido = pendientes.remove(elegidoIdx);
+            resultado.add(elegido);
+            ultimoArtista = elegido.getArtista();
+            ultimaCategoria = elegido.getCategoria();
+        }
+        return resultado;
+    }
+
     private int calcularPuntaje(
             TrackEntity track,
             UsuarioPerfilEntity perfil,
@@ -359,7 +412,7 @@ public class CatalogoService {
             Set<String> vistos) {
         int pesoCategoria = perfil.obtenerAfinidad(track.getCategoria()) * 10;
         int pesoArtista = afinidadArtista.getOrDefault(track.getArtista(), 0) * 15;
-        int penalizacionVisto = vistos.contains(track.getId()) ? -50 : 0;
+        int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;
         return track.getPuntajeBase() + pesoCategoria + pesoArtista + penalizacionVisto;
     }
 

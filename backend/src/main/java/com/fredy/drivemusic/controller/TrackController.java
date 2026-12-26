@@ -67,8 +67,13 @@ public class TrackController {
     }
 
     @PostMapping
-    public ResponseEntity<Track> agregar(@Valid @RequestBody AgregarTrackRequest request) {
-        Track creado = catalogoService.agregarDesdeUrl(request);
+    public ResponseEntity<Track> agregar(
+            Authentication authentication,
+            @Valid @RequestBody AgregarTrackRequest request) {
+        Track creado = catalogoService.agregarDesdeUrl(
+                AuthController.resolverUsuarioId(authentication),
+                request
+        );
         return ResponseEntity.created(URI.create("/api/tracks/" + creado.id())).body(creado);
     }
 

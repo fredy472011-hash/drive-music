@@ -38,6 +38,7 @@ export default function App() {
   const [descubriendo, setDescubriendo] = useState(false);
   const [verVideo, setVerVideo] = useState(true);
   const [mostrarAgregar, setMostrarAgregar] = useState(false);
+  const [verTodos, setVerTodos] = useState(false);
   const [reproduciendo, setReproduciendo] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
   const [volumen, setVolumen] = useState(80);
@@ -187,11 +188,11 @@ export default function App() {
     if (vista === 'favoritos') {
       return estado.favoritos || [];
     }
-    const items = [];
-    if (actual) items.push(actual);
-    if (estado.cola) items.push(...estado.cola);
-    return items;
-  }, [vista, actual, estado.cola, estado.favoritos]);
+    const items = estado.cola || [];
+    return verTodos ? items : items.slice(0, 12);
+  }, [vista, estado.cola, estado.favoritos, verTodos]);
+
+  const totalVistaInicio = estado.cola?.length ?? 0;
 
   const handleProgress = useCallback((current, duration) => {
     setProgreso({ current, duration });
@@ -392,19 +393,34 @@ export default function App() {
             {cargando && !actual ? (
               <div className="empty-grid">Cargando tu música...</div>
             ) : (
-              <TrackGrid
-                tracks={listaVisible}
-                actualId={actual?.id}
-                favoritosIds={favoritosIds}
-                onElegir={(id) => {
-                  if (actual?.id && actual.id !== id) {
-                    setHistorialIds((prev) => [...prev.slice(-19), actual.id]);
-                  }
-                  setAutoPlay(true);
-                  cargarEstado(categoria, id);
-                }}
-                onLike={(id) => manejarVoto('LIKE', id)}
-              />
+              <>
+                <TrackGrid
+                  tracks={listaVisible}
+                  actualId={actual?.id}
+                  favoritosIds={favoritosIds}
+                  onElegir={(id) => {
+                    if (actual?.id && actual.id !== id) {
+                      setHistorialIds((prev) => [...prev.slice(-19), actual.id]);
+                    }
+                    setAutoPlay(true);
+                    cargarEstado(categoria, id);
+                  }}
+                  onLike={(id) => manejarVoto('LIKE', id)}
+                />
+                {vista === 'inicio' && totalVistaInicio > 12 ? (
+                  <div className="grid-more-wrap">
+                    <button
+                      type="button"
+                      className="btn-dark"
+                      onClick={() => setVerTodos((v) => !v)}
+                    >
+                      {verTodos
+                        ? 'Mostrar menos (3 filas)'
+                        : `Ver los ${totalVistaInicio} temas`}
+                    </button>
+                  </div>
+                ) : null}
+              </>
             )}
           </section>
         </div>

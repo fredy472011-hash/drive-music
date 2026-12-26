@@ -3,6 +3,7 @@ const ETIQUETA_CAT = {
   PHONK_HOUSE: 'Phonk House',
   DARK_PHONK: 'Dark Phonk',
   SYNTH_PHONK: 'Synthwave',
+  MIX_URBANO: 'Mix / Urbano',
 };
 
 export default function TrackGrid({ tracks, actualId, favoritosIds, onElegir, onLike }) {

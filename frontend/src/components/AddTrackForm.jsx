@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 export default function AddTrackForm({ onAgregar, onCerrar }) {
   const [urlYoutube, setUrlYoutube] = useState('');
-  const [categoria, setCategoria] = useState('DRIFT_PHONK');
+  const [categoria, setCategoria] = useState('MIX_URBANO');
   const [etiqueta, setEtiqueta] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
@@ -46,6 +46,7 @@ export default function AddTrackForm({ onAgregar, onCerrar }) {
 
       <div className="add-form-row">
         <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+          <option value="MIX_URBANO">Mix / Urbano</option>
           <option value="DRIFT_PHONK">Drift Phonk</option>
           <option value="PHONK_HOUSE">Phonk House</option>
           <option value="DARK_PHONK">Dark Phonk</option>

@@ -899,6 +899,12 @@ select {
   color: var(--muted);
 }
 
+.grid-more-wrap {
+  margin-top: 18px;
+  display: flex;
+  justify-content: center;
+}
+
 @media (max-width: 900px) {
   .spotify-shell {
     grid-template-columns: 1fr;
@@ -910,6 +916,23 @@ select {
     height: auto;
     min-height: 100vh;
     overflow: visible;
+    padding: 4px 4px 0;
+  }
+
+  .sidebar {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .nav-btn {
+    padding: 7px 10px;
+    font-size: 0.82rem;
   }
 
   .sidebar-taste,
@@ -917,18 +940,30 @@ select {
     display: none;
   }
 
+  .main-content {
+    padding: 12px 12px 24px;
+  }
+
   .hero-video-section {
     grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .track-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 
   .player-bar {
     grid-template-columns: 1fr;
-    padding: 12px;
+    gap: 8px;
+    padding: 10px 12px;
     position: sticky;
     bottom: 0;
   }
 
   .pb-right {
-    justify-content: flex-start;
+    justify-content: space-between;
   }
 }
