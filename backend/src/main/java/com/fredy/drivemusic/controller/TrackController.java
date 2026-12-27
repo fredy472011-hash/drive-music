@@ -26,6 +26,7 @@ import java.util.List;
 public class TrackController {
 
     private final CatalogoService catalogoService;
+    private final Object descubrimientoLock = new Object();
 
     public TrackController(CatalogoService catalogoService) {
         this.catalogoService = catalogoService;
@@ -84,12 +85,14 @@ public class TrackController {
             @RequestParam(required = false) String consulta,
             @RequestParam(required = false) String actualId,
             @RequestParam(required = false) String rotarIds) {
-        return catalogoService.descubrirNuevos(
-                AuthController.resolverUsuarioId(authentication),
-                categoria,
-                consulta,
-                actualId,
-                rotarIds
-        );
+        synchronized (descubrimientoLock) {
+            return catalogoService.descubrirNuevos(
+                    AuthController.resolverUsuarioId(authentication),
+                    categoria,
+                    consulta,
+                    actualId,
+                    rotarIds
+            );
+        }
     }
 }

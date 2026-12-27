@@ -36,7 +36,9 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
     onAnterior,
     onSiguiente,
     onEnded,
+    onErrorVideo,
     onPlayingChange,
+    onBufferingChange,
     onProgress,
   },
   ref
@@ -49,7 +51,9 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
   const volumenRef = useRef(volumen);
   const silenciadoRef = useRef(silenciado);
   const onEndedRef = useRef(onEnded);
+  const onErrorVideoRef = useRef(onErrorVideo);
   const onPlayingChangeRef = useRef(onPlayingChange);
+  const onBufferingChangeRef = useRef(onBufferingChange);
   const onProgressRef = useRef(onProgress);
 
   useEffect(() => {
@@ -57,8 +61,16 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
   }, [onEnded]);
 
   useEffect(() => {
+    onErrorVideoRef.current = onErrorVideo;
+  }, [onErrorVideo]);
+
+  useEffect(() => {
     onPlayingChangeRef.current = onPlayingChange;
   }, [onPlayingChange]);
+
+  useEffect(() => {
+    onBufferingChangeRef.current = onBufferingChange;
+  }, [onBufferingChange]);
 
   useEffect(() => {
     onProgressRef.current = onProgress;
@@ -93,6 +105,10 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
       const p = playerRef.current;
       if (!p || !playerReadyRef.current || typeof p.seekTo !== 'function') return;
       p.seekTo(seconds, true);
+      if (typeof onProgressRef.current === 'function') {
+        const dur = typeof p.getDuration === 'function' ? p.getDuration() || 0 : 0;
+        onProgressRef.current(seconds, dur);
+      }
     },
   }));
 
@@ -129,6 +145,8 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
           autoplay: autoPlayRef.current ? 1 : 0,
           rel: 0,
           modestbranding: 1,
+          playsinline: 1,
+          iv_load_policy: 3,
           origin: window.location.origin,
         },
         events: {
@@ -145,11 +163,25 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
             }
           },
           onStateChange: (event) => {
+            if (typeof onBufferingChangeRef.current === 'function') {
+              onBufferingChangeRef.current(event.data === YT.PlayerState.BUFFERING);
+            }
             if (typeof onPlayingChangeRef.current === 'function') {
               onPlayingChangeRef.current(event.data === YT.PlayerState.PLAYING);
             }
             if (event.data === YT.PlayerState.ENDED && typeof onEndedRef.current === 'function') {
               onEndedRef.current();
+            }
+          },
+          onError: (event) => {
+            if (typeof onBufferingChangeRef.current === 'function') {
+              onBufferingChangeRef.current(false);
+            }
+            if (typeof onPlayingChangeRef.current === 'function') {
+              onPlayingChangeRef.current(false);
+            }
+            if (typeof onErrorVideoRef.current === 'function') {
+              onErrorVideoRef.current(event?.data);
             }
           },
         },
@@ -170,7 +202,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
         const duration = p.getDuration() || 0;
         onProgressRef.current(current, duration);
       }
-    }, 500);
+    }, 250);
     return () => clearInterval(timer);
   }, []);
 

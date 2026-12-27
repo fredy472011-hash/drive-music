@@ -12,6 +12,7 @@ export default function TasteProfile({
   artistasFavoritos,
   temasSesion = 0,
   totalFavoritos = 0,
+  onBuscarArtista,
 }) {
   const valores = ITEMS.map((item) => Math.max(0, afinidad?.[item.id] ?? 0));
   const maxVal = Math.max(4, ...valores);
@@ -65,9 +66,15 @@ export default function TasteProfile({
           <div className="sidebar-section-title">Artistas que te gustan</div>
           <div className="artist-tags">
             {artistasFavoritos.map((art) => (
-              <span key={art} className="artist-tag">
+              <button
+                key={art}
+                type="button"
+                className="artist-tag artist-tag--btn"
+                onClick={() => onBuscarArtista && onBuscarArtista(art)}
+                title={`Buscar canciones de ${art}`}
+              >
                 {art}
-              </span>
+              </button>
             ))}
           </div>
         </div>

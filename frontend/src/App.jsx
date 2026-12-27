@@ -38,6 +38,32 @@ const MODOS_ANIMO = [
   },
 ];
 
+const CACHE_ESTADO_KEY = 'drivemusic_estado_v1';
+
+const ESTADO_VACIO = {
+  actual: null,
+  cola: [],
+  favoritos: [],
+  afinidad: {},
+  artistasFavoritos: [],
+  totalCatalogo: 0,
+  usaYoutubeApi: false,
+};
+
+function leerEstadoCache() {
+  try {
+    const raw = window.localStorage.getItem(CACHE_ESTADO_KEY);
+    if (!raw) return ESTADO_VACIO;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.actual && Array.isArray(parsed.cola)) {
+      return { ...ESTADO_VACIO, ...parsed };
+    }
+  } catch {
+    // Ignorar si localStorage no está disponible o el JSON expiró
+  }
+  return ESTADO_VACIO;
+}
+
 function formatearTiempo(seg) {
   if (!seg || Number.isNaN(seg) || seg <= 0) return '0:00';
   const total = Math.floor(seg);
@@ -50,15 +76,7 @@ export default function App() {
   const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos'
   const [categoria, setCategoria] = useState('');
   const [modoAnimo, setModoAnimo] = useState('');
-  const [estado, setEstado] = useState({
-    actual: null,
-    cola: [],
-    favoritos: [],
-    afinidad: {},
-    artistasFavoritos: [],
-    totalCatalogo: 0,
-    usaYoutubeApi: false,
-  });
+  const [estado, setEstado] = useState(leerEstadoCache);
   const [auth, setAuth] = useState({
     autenticado: false,
     oauthHabilitado: false,
@@ -73,6 +91,7 @@ export default function App() {
   const [mostrarAgregar, setMostrarAgregar] = useState(false);
   const [verTodos, setVerTodos] = useState(false);
   const [reproduciendo, setReproduciendo] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
   const [volumen, setVolumen] = useState(80);
   const [silenciado, setSilenciado] = useState(false);
@@ -91,13 +110,48 @@ export default function App() {
   const searchInputRef = useRef(null);
   const likesEnVueloRef = useRef(new Set());
   const ultimoContadoRef = useRef(null);
+  const estadoActualRef = useRef(estado.actual);
+  const erroresSeguidosRef = useRef(0);
+  const ultimoAutoSkipTsRef = useRef(0);
+  const autoDescubriendoRef = useRef(false);
+
+  useEffect(() => {
+    estadoActualRef.current = estado.actual;
+  }, [estado.actual]);
+
+  useEffect(() => {
+    if (!estado?.actual || !Array.isArray(estado?.cola) || estado.cola.length === 0) return;
+    try {
+      window.localStorage.setItem(
+        CACHE_ESTADO_KEY,
+        JSON.stringify({
+          actual: estado.actual,
+          cola: estado.cola.slice(0, 24),
+          favoritos: (estado.favoritos || []).slice(0, 40),
+          afinidad: estado.afinidad || {},
+          artistasFavoritos: estado.artistasFavoritos || [],
+          totalCatalogo: estado.totalCatalogo || 0,
+          usaYoutubeApi: Boolean(estado.usaYoutubeApi),
+        })
+      );
+    } catch {
+      // Ignorar cuota de localStorage
+    }
+  }, [estado]);
+
+  useEffect(() => {
+    if (!aviso) return undefined;
+    const t = setTimeout(() => setAviso(''), 4500);
+    return () => clearTimeout(t);
+  }, [aviso]);
 
   const cargarInicial = useCallback(async () => {
     setCargando(true);
     setError('');
     try {
+      const idPrevio = estadoActualRef.current?.id || null;
       const [estadoData, authData] = await Promise.all([
-        obtenerEstado('', null),
+        obtenerEstado('', idPrevio),
         obtenerAuthStatus().catch(() => ({
           autenticado: false,
           oauthHabilitado: false,
@@ -105,13 +159,18 @@ export default function App() {
           avatarUrl: '',
         })),
       ]);
-      setEstado(estadoData);
+      setEstado((prev) => ({
+        ...estadoData,
+        actual: idPrevio && prev.actual?.id === idPrevio ? prev.actual : estadoData.actual,
+      }));
       setAuth(authData);
-      if (estadoData?.actual?.id) {
+      if (estadoData?.actual?.id && !ultimoContadoRef.current) {
         ultimoContadoRef.current = estadoData.actual.id;
       }
     } catch (err) {
-      setError(err.message || 'No se pudo conectar con el backend');
+      if (!estadoActualRef.current) {
+        setError(err.message || 'No se pudo conectar con el backend');
+      }
     } finally {
       setCargando(false);
     }
@@ -191,7 +250,12 @@ export default function App() {
         }));
         setOffsetSiguiente(0);
 
-        if ((esFinDeCancion || cambiaCancion) && nuevoEstado.cola.length < 18) {
+        if (
+          (esFinDeCancion || cambiaCancion) &&
+          nuevoEstado.cola.length < 18 &&
+          !autoDescubriendoRef.current
+        ) {
+          autoDescubriendoRef.current = true;
           descubrirVideos(categoria, '', (proximoElegido || nuevoEstado.actual)?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
@@ -201,7 +265,10 @@ export default function App() {
                 }));
               }
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+              autoDescubriendoRef.current = false;
+            });
         }
       } catch (err) {
         setError(err.message || 'No se pudo registrar el voto');
@@ -248,7 +315,8 @@ export default function App() {
           cola: prev.cola && prev.cola.length > 0 ? prev.cola : nuevoEstado.cola,
         }));
 
-        if (tipo === 'LIKE' && nuevoEstado.cola.length < 15) {
+        if (tipo === 'LIKE' && nuevoEstado.cola.length < 15 && !autoDescubriendoRef.current) {
+          autoDescubriendoRef.current = true;
           descubrirVideos(categoria, '', estado.actual?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
@@ -263,7 +331,10 @@ export default function App() {
                 });
               }
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+              autoDescubriendoRef.current = false;
+            });
         }
       } catch (err) {
         setError(err.message || 'No se pudo actualizar tus Me gusta');
@@ -351,10 +422,8 @@ export default function App() {
     await cargarEstado('', conservarActual, false);
   }
 
-  async function manejarBuscar(e) {
-    if (e) e.preventDefault();
-    const termino = consulta.trim();
-    if (!termino) {
+  async function ejecutarBusquedaTermino(terminoLimpio) {
+    if (!terminoLimpio) {
       if (busquedaActiva) setBusquedaActiva(null);
       return;
     }
@@ -364,23 +433,34 @@ export default function App() {
     setAviso('');
     setVista('inicio');
     try {
-      const res = await descubrirVideos(categoria, termino, estado.actual?.id);
+      const res = await descubrirVideos(categoria, terminoLimpio, estado.actual?.id);
       setEstado((prev) => ({
         ...res.estado,
         actual: prev.actual || res.estado.actual,
       }));
       const resultados = res.resultadosBusqueda || [];
-      setBusquedaActiva({ termino, resultados });
+      setBusquedaActiva({ termino: terminoLimpio, resultados });
       setAviso(
         resultados.length > 0
-          ? `Mostrando ${resultados.length} resultados para "${termino}" (${res.fuente}).`
-          : `Sin resultados para "${termino}".`
+          ? `Mostrando ${resultados.length} resultados para "${terminoLimpio}" (${res.fuente}).`
+          : `Sin resultados para "${terminoLimpio}".`
       );
     } catch (err) {
       setError(err.message || 'No se pudo completar la búsqueda');
     } finally {
       setDescubriendo(false);
     }
+  }
+
+  async function manejarBuscar(e) {
+    if (e) e.preventDefault();
+    await ejecutarBusquedaTermino(consulta.trim());
+  }
+
+  function buscarArtistaRapido(artista) {
+    if (!artista) return;
+    setConsulta(artista);
+    ejecutarBusquedaTermino(artista);
   }
 
   const colaFiltradaInicio = useMemo(() => {
@@ -450,6 +530,100 @@ export default function App() {
     setProgreso({ current, duration });
   }, []);
 
+  const handlePlayingChange = useCallback((playing) => {
+    setReproduciendo(playing);
+    if (playing) {
+      erroresSeguidosRef.current = 0;
+    }
+  }, []);
+
+  const manejarErrorVideo = useCallback(() => {
+    const ahora = Date.now();
+    if (ahora - ultimoAutoSkipTsRef.current < 1500) return;
+    if (erroresSeguidosRef.current >= 3) {
+      setError('Varios videos seguidos restringieron reproducción externa. Elegí otro tema.');
+      return;
+    }
+    ultimoAutoSkipTsRef.current = ahora;
+    erroresSeguidosRef.current += 1;
+    setAviso('Video restringido fuera de YouTube · Pasando a la siguiente canción...');
+    manejarVoto('SKIP', null, true);
+  }, [manejarVoto]);
+
+  useEffect(() => {
+    function manejarTeclado(e) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = e.target?.tagName;
+      const editandoTexto =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        e.target?.isContentEditable;
+
+      if (editandoTexto) {
+        if (e.key === 'Escape') {
+          e.target.blur();
+        }
+        return;
+      }
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (e.key === 'Escape' && reproductorExpandido) {
+        setReproductorExpandido(false);
+        return;
+      }
+
+      if (!actual) return;
+
+      const key = e.key.toLowerCase();
+      if (e.code === 'Space' || key === 'k') {
+        e.preventDefault();
+        playerRef.current?.togglePlay();
+      } else if (key === 'j' || e.key === 'ArrowLeft') {
+        if (duracionMax > 0) {
+          e.preventDefault();
+          playerRef.current?.seekTo(Math.max(0, (progreso.current || 0) - 10));
+        }
+      } else if (key === 'l' || e.key === 'ArrowRight') {
+        if (duracionMax > 0) {
+          e.preventDefault();
+          playerRef.current?.seekTo(Math.min(duracionMax, (progreso.current || 0) + 10));
+        }
+      } else if (key === 'n') {
+        e.preventDefault();
+        manejarVoto('SKIP');
+      } else if (key === 'p') {
+        e.preventDefault();
+        manejarAnterior();
+      } else if (key === 'f') {
+        e.preventDefault();
+        manejarToggleLike(actual.id);
+      } else if (key === 'm') {
+        e.preventDefault();
+        setSilenciado((s) => !s);
+      } else if (key === 'v') {
+        e.preventDefault();
+        setVerVideo((v) => !v);
+      }
+    }
+
+    window.addEventListener('keydown', manejarTeclado);
+    return () => window.removeEventListener('keydown', manejarTeclado);
+  }, [
+    actual,
+    duracionMax,
+    progreso.current,
+    reproductorExpandido,
+    manejarVoto,
+    manejarAnterior,
+    manejarToggleLike,
+  ]);
+
   useEffect(() => {
     if (!actual || !('mediaSession' in navigator)) return;
     try {
@@ -488,11 +662,21 @@ export default function App() {
     ? `https://i.ytimg.com/vi/${actual.youtubeId}/hqdefault.jpg`
     : '';
 
+  const actividadRed = cargando || descubriendo || procesandoVoto || buffering;
+
   return (
     <div className={`spotify-shell ${reproductorExpandido ? 'spotify-shell--player-expanded' : ''}`}>
+      <div
+        className={`yt-top-loader ${actividadRed ? 'yt-top-loader--active' : ''}`}
+        aria-hidden="true"
+      />
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <span className="brand-dot" aria-hidden="true" />
+          <svg className="brand-logo" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#070709" />
+            <circle cx="16" cy="16" r="11" fill="#ef233c" opacity="0.22" />
+            <polygon points="13,10 23,16 13,22" fill="#ef233c" />
+          </svg>
           <div>
             <h1>Drive Music</h1>
             <span className="brand-sub">Tu radio inteligente</span>
@@ -533,6 +717,7 @@ export default function App() {
           artistasFavoritos={estado.artistasFavoritos}
           temasSesion={temasSesion}
           totalFavoritos={estado.favoritos?.length ?? 0}
+          onBuscarArtista={buscarArtistaRapido}
         />
 
         <div className="sidebar-favs" aria-label="Tus canciones favoritas">
@@ -592,22 +777,6 @@ export default function App() {
             </div>
           )}
         </div>
-
-        {!verVideo && actual ? (
-          <div className="mini-player-dock">
-            <div className="mini-player-label">Video en reproducción</div>
-            <YouTubePlayer
-              ref={playerRef}
-              youtubeId={actual.youtubeId}
-              autoPlay={autoPlay}
-              volumen={volumen}
-              silenciado={silenciado}
-              onEnded={() => manejarVoto('SKIP', null, true)}
-              onPlayingChange={setReproduciendo}
-              onProgress={handleProgress}
-            />
-          </div>
-        ) : null}
       </aside>
 
       <main className="main-stage">
@@ -622,33 +791,40 @@ export default function App() {
         <div className="main-content">
           <header className="topbar">
             <form className="search-bar" onSubmit={manejarBuscar}>
-              <input
-                ref={searchInputRef}
-                type="search"
-                className="search-input"
-                placeholder="Buscar artista o canción (ej. Michael Jackson, Starboy)..."
-                value={consulta}
-                onFocus={() => setBuscadorEnfocado(true)}
-                onBlur={() => setBuscadorEnfocado(false)}
-                onChange={(e) => setConsulta(e.target.value)}
-              />
-              {consulta ? (
-                <button
-                  type="button"
-                  className="btn-clear-input"
-                  aria-label="Limpiar búsqueda"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setConsulta('');
-                    setBusquedaActiva(null);
-                    setAviso('');
-                    setBuscadorEnfocado(false);
-                    searchInputRef.current?.blur();
-                  }}
-                >
-                  ✕
-                </button>
-              ) : null}
+              <div className="search-input-wrap">
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="search-input"
+                  placeholder="Buscar artista o canción (ej. Michael Jackson, Starboy)..."
+                  value={consulta}
+                  onFocus={() => setBuscadorEnfocado(true)}
+                  onBlur={() => setBuscadorEnfocado(false)}
+                  onChange={(e) => setConsulta(e.target.value)}
+                />
+                {!buscadorEnfocado && !consulta ? (
+                  <kbd className="search-kbd" aria-hidden="true" title="Presioná / para buscar">
+                    /
+                  </kbd>
+                ) : null}
+                {consulta ? (
+                  <button
+                    type="button"
+                    className="btn-clear-input"
+                    aria-label="Limpiar búsqueda"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setConsulta('');
+                      setBusquedaActiva(null);
+                      setAviso('');
+                      setBuscadorEnfocado(false);
+                      searchInputRef.current?.blur();
+                    }}
+                  >
+                    ✕
+                  </button>
+                ) : null}
+              </div>
               {mostrarBotonBuscar ? (
                 <button
                   type="submit"
@@ -665,7 +841,12 @@ export default function App() {
                   disabled={descubriendo}
                   onClick={manejarDescubrir}
                 >
-                  {descubriendo ? 'Cargando...' : 'Descubrir para vos'}
+                  <span className="btn-discover-full">
+                    {descubriendo ? 'Cargando...' : 'Descubrir para vos'}
+                  </span>
+                  <span className="btn-discover-short">
+                    {descubriendo ? '...' : 'Descubrir'}
+                  </span>
                 </button>
               )}
             </form>
@@ -703,10 +884,25 @@ export default function App() {
           {aviso ? <div className="alert-info">{aviso}</div> : null}
           {error ? <div className="alert-error">{error}</div> : null}
 
-          {verVideo && actual ? (
+          {cargando && !actual ? (
+            <div className="hero-skeleton" aria-hidden="true">
+              <div className="skeleton-block hero-skeleton-video" />
+              <div className="hero-skeleton-info">
+                <div className="skeleton-block skeleton-line skeleton-line--xs" />
+                <div className="skeleton-block skeleton-line skeleton-line--lg" />
+                <div className="skeleton-block skeleton-line skeleton-line--sm" />
+                <div className="hero-skeleton-pills">
+                  <div className="skeleton-block skeleton-pill" />
+                  <div className="skeleton-block skeleton-pill" />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {actual ? (
             <section
               ref={heroSectionRef}
-              className={`hero-video-section ${reproductorExpandido ? 'hero-video-section--expanded' : ''}`}
+              className={`hero-video-section ${!verVideo ? 'hero-video-section--audio' : ''} ${reproductorExpandido ? 'hero-video-section--expanded' : ''}`}
             >
               <div className="hero-expanded-header">
                 <span className="hero-expanded-kicker">REPRODUCIENDO AHORA</span>
@@ -730,9 +926,27 @@ export default function App() {
                   onAnterior={manejarAnterior}
                   onSiguiente={() => manejarVoto('SKIP')}
                   onEnded={() => manejarVoto('SKIP', null, true)}
-                  onPlayingChange={setReproduciendo}
+                  onErrorVideo={manejarErrorVideo}
+                  onPlayingChange={handlePlayingChange}
+                  onBufferingChange={setBuffering}
                   onProgress={handleProgress}
                 />
+                {!verVideo ? (
+                  <button
+                    type="button"
+                    className="audio-cover-overlay"
+                    onClick={() => setVerVideo(true)}
+                    title="Mostrar video (V)"
+                    aria-label="Mostrar video"
+                  >
+                    <img
+                      src={`https://i.ytimg.com/vi/${actual.youtubeId}/hqdefault.jpg`}
+                      alt=""
+                      className="audio-cover-img"
+                    />
+                    <span className="audio-cover-badge">AUDIO</span>
+                  </button>
+                ) : null}
               </div>
               <div className="hero-info">
                 <div className="hero-kicker-row">
@@ -937,7 +1151,16 @@ export default function App() {
             ) : null}
 
             {cargando && !actual ? (
-              <div className="empty-grid">Cargando tu música...</div>
+              <div className="track-grid" aria-label="Cargando recomendaciones">
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div key={idx} className="track-card track-card--skeleton" aria-hidden="true">
+                    <div className="skeleton-block skeleton-cover" />
+                    <div className="skeleton-block skeleton-line skeleton-line--md" />
+                    <div className="skeleton-block skeleton-line skeleton-line--xs" />
+                    <div className="skeleton-block skeleton-line skeleton-line--sm" />
+                  </div>
+                ))}
+              </div>
             ) : (
               <>
                 <TrackGrid
@@ -964,6 +1187,39 @@ export default function App() {
               </>
             )}
           </section>
+
+          <footer className="app-footer" aria-label="Pie de página">
+            <div className="app-footer-brand">
+              <svg className="app-footer-icon" viewBox="0 0 32 32" aria-hidden="true">
+                <rect width="32" height="32" rx="8" fill="#070709" />
+                <circle cx="16" cy="16" r="11" fill="#ef233c" opacity="0.22" />
+                <polygon points="13,10 23,16 13,22" fill="#ef233c" />
+              </svg>
+              <span className="app-footer-name">Drive Music</span>
+              <span className="app-footer-sep" aria-hidden="true">·</span>
+              <span className="app-footer-copy">Tu radio inteligente · {new Date().getFullYear()}</span>
+            </div>
+
+            <div className="app-footer-credits">
+              <span className="footer-pill">
+                <span className="footer-fc-badge" aria-hidden="true">FC</span>
+                <span>
+                  Hecho por <strong>FC</strong>
+                </span>
+              </span>
+              <span className="footer-pill footer-pill--gemini">
+                <svg className="footer-gemini-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z"
+                    fill="currentColor"
+                  />
+                </svg>
+                <span>
+                  Modelo <strong>Gemini Carbon</strong>
+                </span>
+              </span>
+            </div>
+          </footer>
         </div>
       </main>
 
@@ -971,6 +1227,7 @@ export default function App() {
         actual={actual}
         esFavorito={esActualFav}
         reproduciendo={reproduciendo}
+        buffering={buffering}
         progreso={progreso}
         volumen={volumen}
         silenciado={silenciado}

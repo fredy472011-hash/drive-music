@@ -12,6 +12,7 @@ export default function PlayerBar({
   actual,
   esFavorito = false,
   reproduciendo,
+  buffering = false,
   progreso,
   volumen,
   silenciado,
@@ -93,7 +94,7 @@ export default function PlayerBar({
               className={`pb-action pb-like ${esFavorito ? 'pb-like--active' : ''}`}
               aria-pressed={esFavorito}
               onClick={onToggleLike}
-              title={esFavorito ? 'Quitar de tus Me gusta' : 'Agregar a tus Me gusta'}
+              title={esFavorito ? 'Quitar de tus Me gusta (F)' : 'Agregar a tus Me gusta (F)'}
               aria-label={esFavorito ? 'Quitar de tus Me gusta' : 'Agregar a tus Me gusta'}
             >
               ♥
@@ -121,7 +122,7 @@ export default function PlayerBar({
             className="pb-icon-btn"
             disabled={!puedeAnterior || procesando}
             onClick={onAnterior}
-            title="Canción anterior"
+            title="Canción anterior (P)"
             aria-label="Canción anterior"
           >
             ⏮
@@ -131,17 +132,17 @@ export default function PlayerBar({
             className="pb-seek-step pb-seek-back"
             disabled={!actual || duracionMax <= 0}
             onClick={() => saltarSegundos(-10)}
-            title="Retroceder 10 segundos"
+            title="Retroceder 10 segundos (J o ←)"
             aria-label="Retroceder 10 segundos"
           >
             -10s
           </button>
           <button
             type="button"
-            className="pb-play-btn"
+            className={`pb-play-btn ${buffering ? 'pb-play-btn--buffering' : ''}`}
             disabled={!actual}
             onClick={onTogglePlay}
-            title={reproduciendo ? 'Pausar' : 'Reproducir'}
+            title={reproduciendo ? 'Pausar (Espacio o K)' : 'Reproducir (Espacio o K)'}
             aria-label={reproduciendo ? 'Pausar' : 'Reproducir'}
           >
             {reproduciendo ? '❚❚' : '▶'}
@@ -151,7 +152,7 @@ export default function PlayerBar({
             className="pb-seek-step"
             disabled={!actual || duracionMax <= 0}
             onClick={() => saltarSegundos(10)}
-            title="Adelantar 10 segundos"
+            title="Adelantar 10 segundos (L o →)"
             aria-label="Adelantar 10 segundos"
           >
             +10s
@@ -161,7 +162,7 @@ export default function PlayerBar({
             className="pb-next-btn"
             disabled={!actual || procesando}
             onClick={() => onVoto('SKIP')}
-            title="Siguiente recomendada"
+            title="Siguiente recomendada (N)"
             aria-label="Siguiente recomendada"
           >
             <span aria-hidden="true">⏭</span>
@@ -193,7 +194,7 @@ export default function PlayerBar({
       </div>
 
       <div className="pb-right">
-        <div className="volume-box" title="Volumen">
+        <div className="volume-box" title="Volumen (M para silenciar)">
           <button
             type="button"
             className="pb-action"
@@ -217,8 +218,9 @@ export default function PlayerBar({
           type="button"
           className={`pb-video-btn ${verVideo ? 'pb-video-btn--active' : ''}`}
           onClick={onToggleVideo}
+          title="Alternar modo video o solo audio sin cortar la música (V)"
         >
-          {verVideo ? 'Ocultar video' : 'Ver video'}
+          {verVideo ? 'Solo audio' : 'Ver video'}
         </button>
         {actual ? (
           <a
