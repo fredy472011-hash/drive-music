@@ -6,6 +6,7 @@ import {
   descubrirVideos,
   obtenerAuthStatus,
   obtenerEstado,
+  sincronizarLikesYoutube,
   votarTrack,
 } from './api/tracksApi';
 import AddTrackForm from './components/AddTrackForm';
@@ -200,8 +201,10 @@ export default function App() {
         actual: actualId && prev.actual?.id === actualId ? prev.actual : data.actual,
         cola: conservarCola && prev.cola && prev.cola.length > 0 ? prev.cola : data.cola,
       }));
+      return data;
     } catch (err) {
       setError(err.message || 'No se pudo actualizar el catálogo');
+      return null;
     }
   }, []);
 
@@ -351,7 +354,7 @@ export default function App() {
     const prevId = historialIds[historialIds.length - 1];
     setHistorialIds((prev) => prev.slice(0, -1));
     setAutoPlay(true);
-    cargarEstado(categoria, prevId, true);
+    cargarEstado(categoria, prevId, false);
   }, [historialIds, categoria, cargarEstado]);
 
   const abrirReproductor = useCallback(() => {
@@ -389,7 +392,30 @@ export default function App() {
         heroSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
 
-      cargarEstado(categoria, id, true);
+      // Refrescar la cola al cambiar de canción para que los 12 cuadros reflejen 100% el nuevo estilo y artista
+      cargarEstado(categoria, id, false).then((data) => {
+        const catElegida = trackElegido?.categoria || data?.actual?.categoria;
+        if (!catElegida || autoDescubriendoRef.current) return;
+        const delMismoEstilo = (data?.cola || []).filter(
+          (t) => t.id !== id && t.categoria === catElegida
+        ).length;
+        if (delMismoEstilo < 10) {
+          autoDescubriendoRef.current = true;
+          descubrirVideos(categoria || catElegida, '', id)
+            .then((res) => {
+              if (res?.nuevosAgregados > 0 && res.estado) {
+                setEstado((prev) => ({
+                  ...res.estado,
+                  actual: prev.actual || res.estado.actual,
+                }));
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              autoDescubriendoRef.current = false;
+            });
+        }
+      });
     },
     [busquedaActiva, estado.cola, estado.favoritos, estado.actual, categoria, cargarEstado]
   );
@@ -433,7 +459,8 @@ export default function App() {
     setAviso('');
     setVista('inicio');
     try {
-      const res = await descubrirVideos(categoria, terminoLimpio, estado.actual?.id);
+      // Búsqueda siempre global (sin quedar bloqueada por un chip de género previo)
+      const res = await descubrirVideos('', terminoLimpio, estado.actual?.id);
       setEstado((prev) => ({
         ...res.estado,
         actual: prev.actual || res.estado.actual,
@@ -464,7 +491,7 @@ export default function App() {
   }
 
   const colaFiltradaInicio = useMemo(() => {
-    const base = estado.cola || [];
+    const base = (estado.cola || []).filter((t) => t.id !== estado.actual?.id);
     if (!modoAnimo) return base;
     const modo = MODOS_ANIMO.find((m) => m.id === modoAnimo);
     if (!modo) return base;
@@ -472,7 +499,7 @@ export default function App() {
     const coinciden = base.filter((t) => preferidas.has(t.categoria));
     const resto = base.filter((t) => !preferidas.has(t.categoria));
     return coinciden.length >= 4 ? coinciden : [...coinciden, ...resto];
-  }, [estado.cola, modoAnimo]);
+  }, [estado.cola, estado.actual?.id, modoAnimo]);
 
   const listaVisible = useMemo(() => {
     if (vista === 'favoritos') {
@@ -513,6 +540,31 @@ export default function App() {
   async function manejarLogout() {
     await cerrarSesion();
     await cargarInicial();
+  }
+
+  async function manejarSincronizarYoutube() {
+    if (descubriendo) return;
+    setDescubriendo(true);
+    setError('');
+    setAviso('');
+    try {
+      const res = await sincronizarLikesYoutube(estado.actual?.id);
+      if (res?.estado) {
+        setEstado((prev) => ({
+          ...res.estado,
+          actual: prev.actual || res.estado.actual,
+        }));
+      }
+      setAviso(
+        res?.nuevosAgregados > 0
+          ? `Sincronizados +${res.nuevosAgregados} temas desde tus Me gusta de YouTube.`
+          : 'Tus Me gusta de YouTube ya están al día.'
+      );
+    } catch (err) {
+      setError(err.message || 'No se pudo sincronizar tu cuenta de YouTube');
+    } finally {
+      setDescubriendo(false);
+    }
   }
 
   const actual = estado.actual;
@@ -854,18 +906,29 @@ export default function App() {
             {auth.autenticado || auth.oauthHabilitado ? (
               <div className="topbar-right">
                 {auth.autenticado ? (
-                  <div className="user-pill">
-                    {auth.avatarUrl ? (
-                      <img src={auth.avatarUrl} alt="" className="user-avatar" />
-                    ) : null}
-                    <span>{auth.nombre}</span>
-                    <button type="button" className="btn-ghost" onClick={manejarLogout}>
-                      Salir
+                  <>
+                    <button
+                      type="button"
+                      className="btn-dark btn-sync-yt"
+                      disabled={descubriendo}
+                      onClick={manejarSincronizarYoutube}
+                      title="Importar canciones con Me gusta de tu cuenta de YouTube"
+                    >
+                      ↻ Mis Me gusta YT
                     </button>
-                  </div>
+                    <div className="user-pill">
+                      {auth.avatarUrl ? (
+                        <img src={auth.avatarUrl} alt="" className="user-avatar" />
+                      ) : null}
+                      <span>{auth.nombre}</span>
+                      <button type="button" className="btn-ghost" onClick={manejarLogout}>
+                        Salir
+                      </button>
+                    </div>
+                  </>
                 ) : (
                   <a className="btn-oauth" href={`${API_BASE}/oauth2/authorization/google`}>
-                    Entrar con Google
+                    Conectar YouTube
                   </a>
                 )}
               </div>

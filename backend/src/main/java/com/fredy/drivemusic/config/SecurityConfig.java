@@ -28,7 +28,7 @@ public class SecurityConfig {
         ClientRegistration google = CommonOAuth2Provider.GOOGLE.getBuilder("google")
                 .clientId(clientId)
                 .clientSecret(clientSecret)
-                .scope("openid", "profile", "email")
+                .scope("openid", "profile", "email", "https://www.googleapis.com/auth/youtube.readonly")
                 .build();
         return new InMemoryClientRegistrationRepository(google);
     }

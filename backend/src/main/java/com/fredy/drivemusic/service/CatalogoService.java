@@ -21,6 +21,7 @@ import org.springframework.web.client.RestClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -92,35 +94,34 @@ public class CatalogoService {
     }
 
     private void asegurarEsquemaCompatible() {
+        ejecutarSqlSeguro("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_urbano integer DEFAULT 0 NOT NULL");
+        ejecutarSqlSeguro("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_pop integer DEFAULT 0 NOT NULL");
+        ejecutarSqlSeguro("ALTER TABLE tracks DROP CONSTRAINT IF EXISTS tracks_categoria_check");
+        ejecutarSqlSeguro("ALTER TABLE interacciones DROP CONSTRAINT IF EXISTS interacciones_tipo_check");
+        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%kehlani%' OR LOWER(artista) LIKE '%miguel%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%') AND categoria = 'DRIFT_PHONK'");
+        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'MIX_URBANO' WHERE (LOWER(artista) LIKE '%bad bunny%' OR LOWER(artista) LIKE '%50 cent%' OR LOWER(artista) LIKE '%akon%' OR LOWER(artista) LIKE '%karol g%' OR LOWER(artista) LIKE '%feid%' OR LOWER(artista) LIKE '%daddy yankee%') AND categoria IN ('DRIFT_PHONK', 'PHONK_HOUSE')");
+        // Limpieza segura de ruido (temas navideños, mixes de 1 hora y streams RSS que entraron por error y NO tienen Me gusta)
+        ejecutarSqlSeguro("""
+                DELETE FROM tracks
+                WHERE id NOT IN (SELECT track_id FROM interacciones WHERE tipo = 'LIKE')
+                  AND (
+                    LOWER(titulo) LIKE '%christmas%'
+                    OR LOWER(titulo) LIKE '%xmas%'
+                    OR LOWER(titulo) LIKE '%villancico%'
+                    OR LOWER(titulo) LIKE '%greatest hits mix%'
+                    OR LOWER(titulo) LIKE '%top 20 songs%'
+                    OR LOWER(titulo) LIKE '%start studying now%'
+                    OR LOWER(titulo) LIKE '%fireplace%'
+                  )
+                """);
+        ejecutarSqlSeguro("DELETE FROM interacciones a USING interacciones b WHERE a.id < b.id AND a.usuario_id = b.usuario_id AND a.track_id = b.track_id AND a.tipo = 'LIKE' AND b.tipo = 'LIKE'");
+    }
+
+    private void ejecutarSqlSeguro(String sql) {
         try {
-            jdbcTemplate.execute("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_urbano integer DEFAULT 0 NOT NULL");
+            jdbcTemplate.execute(sql);
         } catch (Exception ignored) {
-            // Ignorar si el motor de BD tiene sintaxis distinta y la columna ya fue creada por JPA
-        }
-        try {
-            jdbcTemplate.execute("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_pop integer DEFAULT 0 NOT NULL");
-        } catch (Exception ignored) {
-            // Ignorar si el motor de BD tiene sintaxis distinta y la columna ya fue creada por JPA
-        }
-        try {
-            jdbcTemplate.execute("ALTER TABLE tracks DROP CONSTRAINT IF EXISTS tracks_categoria_check");
-        } catch (Exception ignored) {
-            // Ignorar si el constraint no existe
-        }
-        try {
-            jdbcTemplate.execute("ALTER TABLE interacciones DROP CONSTRAINT IF EXISTS interacciones_tipo_check");
-        } catch (Exception ignored) {
-            // Ignorar si el constraint no existe
-        }
-        try {
-            jdbcTemplate.execute("UPDATE tracks SET categoria = 'POP' WHERE LOWER(artista) LIKE '%michael jackson%' AND categoria = 'DRIFT_PHONK'");
-        } catch (Exception ignored) {
-            // Ignorar si la tabla aún no existe
-        }
-        try {
-            jdbcTemplate.execute("DELETE FROM interacciones a USING interacciones b WHERE a.id < b.id AND a.usuario_id = b.usuario_id AND a.track_id = b.track_id AND a.tipo = 'LIKE' AND b.tipo = 'LIKE'");
-        } catch (Exception ignored) {
-            // Ignorar en motores con sintaxis DELETE distinta (ej. H2 local)
+            // Ignorar diferencias dialectales entre H2 y PostgreSQL
         }
     }
 
@@ -215,7 +216,7 @@ public class CatalogoService {
                         titulo = meta.title();
                     }
                     if (meta.author_name() != null && !meta.author_name().isBlank()) {
-                        canal = meta.author_name();
+                        canal = YouTubeDiscoveryService.limpiarNombreCanalOArtista(meta.author_name());
                     }
                 }
             } catch (Exception ignored) {
@@ -241,7 +242,6 @@ public class CatalogoService {
             ));
         }
 
-        // Si agregás una canción por URL, cuenta como gusto tuyo (una sola vez) y busca similares reales
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
         if (!interaccionRepository.existsByUsuarioIdAndTrackIdAndTipo(perfil.getId(), guardada.getId(), TipoVoto.LIKE)) {
             interaccionRepository.save(new InteraccionEntity(perfil.getId(), guardada.getId(), TipoVoto.LIKE));
@@ -264,6 +264,32 @@ public class CatalogoService {
     }
 
     @Transactional
+    public DescubrirResponse sincronizarLikesDeCuentaYouTube(
+            String usuarioId,
+            String oauthAccessToken,
+            String actualId) {
+        UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Usuario Google", "", "");
+        List<TrackEntity> importados = discoveryService.importarLikesDeCuentaYouTube(oauthAccessToken);
+        int nuevos = 0;
+
+        for (TrackEntity candidato : importados) {
+            TrackEntity track = trackRepository.findByYoutubeId(candidato.getYoutubeId()).orElse(null);
+            if (track == null) {
+                track = trackRepository.save(candidato);
+                nuevos++;
+            }
+            if (!interaccionRepository.existsByUsuarioIdAndTrackIdAndTipo(perfil.getId(), track.getId(), TipoVoto.LIKE)) {
+                interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), TipoVoto.LIKE));
+                perfil.ajustarAfinidad(track.getCategoria(), 2);
+            }
+        }
+        perfilRepository.save(perfil);
+
+        EstadoRecomendacion estado = construirEstado(perfil, null, actualId, null);
+        return new DescubrirResponse(nuevos, "Cuenta de YouTube", estado, List.of());
+    }
+
+    @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta) {
         return descubrirNuevos(usuarioId, filtro, consulta, null, null);
     }
@@ -281,7 +307,7 @@ public class CatalogoService {
             String actualId,
             String rotarIdsCsv) {
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
-        List<TrackEntity> todos = trackRepository.findAll();
+        List<TrackEntity> todos = new ArrayList<>(trackRepository.findAll());
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
 
         Set<String> bloqueados = new HashSet<>();
@@ -291,8 +317,20 @@ public class CatalogoService {
             }
         }
 
+        TrackEntity actualTrack = resolverTrackPorId(todos, actualId, bloqueados);
+        List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
+
         boolean esBusqueda = consulta != null && !consulta.isBlank();
-        List<YouTubeDiscoveryService.ArtistaSemilla> semillas = extraerSemillasRecientes(todos, interacciones, filtro);
+        Categoria filtroEfectivo = (!esBusqueda && filtro == null && actualTrack != null)
+                ? actualTrack.getCategoria()
+                : filtro;
+
+        List<YouTubeDiscoveryService.ArtistaSemilla> semillas = extraerSemillasContextuales(
+                todos,
+                interacciones,
+                actualTrack,
+                filtroEfectivo
+        );
 
         int agregados = 0;
         String primerNuevoId = null;
@@ -302,51 +340,66 @@ public class CatalogoService {
         Set<String> rotarIds = parsearIdsCsv(rotarIdsCsv);
 
         if (esBusqueda) {
-            String termino = consulta.trim().toLowerCase(Locale.ROOT);
-            Set<String> incluidosIds = new HashSet<>();
+            String terminoLimpio = consulta.trim();
+            List<TrackEntity> candidatosCombinados = new ArrayList<>();
+            Set<String> youtubeIdsIncluidos = new HashSet<>();
 
-            if (discoveryService.apiActiva()) {
-                var resultado = discoveryService.descubrir(filtro, semillas, consulta);
-                fuente = resultado.fuente();
-                Set<String> vistosEnLote = new HashSet<>();
-                for (TrackEntity candidato : resultado.candidatos()) {
-                    if (!vistosEnLote.add(candidato.getYoutubeId())) continue;
-                    TrackEntity existente = trackRepository.findByYoutubeId(candidato.getYoutubeId()).orElse(null);
-                    if (existente != null) {
-                        if (!bloqueados.contains(existente.getId()) && incluidosIds.add(existente.getId())) {
-                            resultadosBusqueda.add(toDto(existente));
-                            if (primerNuevoId == null) primerNuevoId = existente.getId();
-                        }
-                    } else {
-                        TrackEntity guardado = trackRepository.save(candidato);
-                        agregados++;
-                        recienAgregadosIds.add(guardado.getId());
-                        incluidosIds.add(guardado.getId());
-                        resultadosBusqueda.add(toDto(guardado));
-                        if (primerNuevoId == null) primerNuevoId = guardado.getId();
+            // 1. Coincidencias reales ya existentes en la base de datos local (tipo ILIKE normalizado sin tildes)
+            for (TrackEntity t : todos) {
+                if (bloqueados.contains(t.getId())) continue;
+                if (filtro != null && t.getCategoria() != filtro) continue;
+                if (YouTubeDiscoveryService.coincideConBusqueda(t.getTitulo(), t.getArtista(), t.getCanal(), terminoLimpio)) {
+                    if (youtubeIdsIncluidos.add(t.getYoutubeId())) {
+                        candidatosCombinados.add(t);
                     }
                 }
-            } else {
-                fuente = "Catálogo local";
             }
 
-            // Completar (o cubrir modo sin API key) con coincidencias locales en título, artista o canal
-            if (resultadosBusqueda.size() < 12) {
-                for (TrackEntity t : todos) {
-                    if (bloqueados.contains(t.getId()) || incluidosIds.contains(t.getId())) continue;
-                    if (filtro != null && t.getCategoria() != filtro) continue;
-                    boolean coincide = t.getTitulo().toLowerCase(Locale.ROOT).contains(termino)
-                            || t.getArtista().toLowerCase(Locale.ROOT).contains(termino)
-                            || t.getCanal().toLowerCase(Locale.ROOT).contains(termino);
-                    if (coincide && incluidosIds.add(t.getId())) {
-                        resultadosBusqueda.add(toDto(t));
-                        if (primerNuevoId == null) primerNuevoId = t.getId();
-                        if (resultadosBusqueda.size() >= 12) break;
+            // 2. Búsqueda en vivo en YouTube (API v3 + fallback InnerTube sin cuota + Gemini IA para frases; 0% RSS)
+            var resultado = discoveryService.descubrirContextual(
+                    filtro,
+                    semillas,
+                    terminoLimpio,
+                    actualTrack != null ? actualTrack.getArtista() : null,
+                    actualTrack != null ? actualTrack.getTitulo() : null,
+                    artistasFavoritos
+            );
+            fuente = resultado.candidatos().isEmpty() && !candidatosCombinados.isEmpty()
+                    ? "Catálogo local"
+                    : resultado.fuente();
+
+            for (TrackEntity candidato : resultado.candidatos()) {
+                TrackEntity existente = trackRepository.findByYoutubeId(candidato.getYoutubeId()).orElse(null);
+                if (existente != null) {
+                    if (!bloqueados.contains(existente.getId()) && youtubeIdsIncluidos.add(existente.getYoutubeId())) {
+                        candidatosCombinados.add(existente);
                     }
+                } else if (youtubeIdsIncluidos.add(candidato.getYoutubeId())) {
+                    TrackEntity guardado = trackRepository.save(candidato);
+                    todos.add(guardado);
+                    agregados++;
+                    recienAgregadosIds.add(guardado.getId());
+                    candidatosCombinados.add(guardado);
                 }
+            }
+
+            candidatosCombinados.sort(Comparator.comparingInt(
+                    (TrackEntity t) -> puntajeRelevanciaBusqueda(t, terminoLimpio)).reversed());
+
+            for (TrackEntity t : candidatosCombinados) {
+                resultadosBusqueda.add(toDto(t));
+                if (primerNuevoId == null) primerNuevoId = t.getId();
+                if (resultadosBusqueda.size() >= 16) break;
             }
         } else {
-            var resultado = discoveryService.descubrir(filtro, semillas, null);
+            var resultado = discoveryService.descubrirContextual(
+                    filtroEfectivo,
+                    semillas,
+                    null,
+                    actualTrack != null ? actualTrack.getArtista() : null,
+                    actualTrack != null ? actualTrack.getTitulo() : null,
+                    artistasFavoritos
+            );
             fuente = resultado.fuente();
             Set<String> vistosEnLote = new HashSet<>();
             for (TrackEntity candidato : resultado.candidatos()) {
@@ -372,6 +425,42 @@ public class CatalogoService {
                 esBusqueda ? Set.of() : rotarIds
         );
         return new DescubrirResponse(agregados, fuente, estado, resultadosBusqueda);
+    }
+
+    private int puntajeRelevanciaBusqueda(TrackEntity track, String consulta) {
+        String normQ = YouTubeDiscoveryService.normalizarBusqueda(consulta);
+        String normArtista = YouTubeDiscoveryService.normalizarBusqueda(track.getArtista());
+        String normTitulo = YouTubeDiscoveryService.normalizarBusqueda(track.getTitulo());
+        String normCanal = YouTubeDiscoveryService.normalizarBusqueda(track.getCanal());
+
+        int score = 0;
+        if (normArtista.equals(normQ)) {
+            score += 520;
+        } else if (normArtista.contains(normQ) || (normQ.contains(normArtista) && normArtista.length() >= 4)) {
+            score += 340;
+        }
+        if (normTitulo.startsWith(normQ + " ")) {
+            score += 240;
+        } else if (normTitulo.contains(normQ)) {
+            score += 170;
+        }
+        if (normTitulo.contains("official") || normTitulo.contains("oficial") || normCanal.contains("vevo")) {
+            score += 65;
+        }
+        if (normTitulo.contains("greatest hits") || normTitulo.contains("megamix") || normTitulo.contains("hour")) {
+            score -= 400;
+        }
+        return score + track.getPuntajeBase();
+    }
+
+    private TrackEntity resolverTrackPorId(List<TrackEntity> todos, String id, Set<String> bloqueados) {
+        if (id == null || id.isBlank() || bloqueados.contains(id)) return null;
+        for (TrackEntity t : todos) {
+            if (t.getId().equals(id)) {
+                return t;
+            }
+        }
+        return null;
     }
 
     private Set<String> parsearIdsCsv(String csv) {
@@ -442,38 +531,28 @@ public class CatalogoService {
         Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
         Map<Categoria, Integer> bonoRecienteCat = calcularBonoRecientePorCategoria(todos, interacciones);
         List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
+        Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
         Instant ahora = Instant.now();
 
-        List<TrackEntity> baseCandidatos = new ArrayList<>(todos.stream()
+        List<TrackEntity> disponibles = new ArrayList<>(todos.stream()
                 .filter(t -> !bloqueados.contains(t.getId()))
                 .filter(t -> !favoritosIds.contains(t.getId()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
                 .toList());
 
-        if (!rotarIds.isEmpty()) {
-            java.util.Collections.shuffle(baseCandidatos);
+        // 1. Resolver PRIMERO la canción actual para que toda la cola sea 100% coherente con lo que suena
+        TrackEntity actual = resolverTrackPorId(todos, actualId, bloqueados);
+        if (actual == null && !disponibles.isEmpty()) {
+            List<TrackEntity> preOrden = disponibles.stream()
+                    .filter(t -> excluirId == null || !t.getId().equals(excluirId))
+                    .sorted(Comparator.comparingInt((TrackEntity t) ->
+                            calcularPuntaje(t, perfil, null, null, afinidadArtista, bonoRecienteCat, vistos, recienAgregadosIds, rotarIds, ahora, false)).reversed()
+                            .thenComparing(TrackEntity::getCreadoEn, Comparator.nullsLast(Comparator.reverseOrder())))
+                    .toList();
+            actual = preOrden.isEmpty() ? disponibles.get(0) : preOrden.get(0);
         }
 
-        List<TrackEntity> ordenados = baseCandidatos.stream()
-                .sorted(Comparator.comparingInt((TrackEntity t) ->
-                        calcularPuntaje(t, perfil, afinidadArtista, bonoRecienteCat, vistos, recienAgregadosIds, rotarIds, ahora)).reversed()
-                        .thenComparing((TrackEntity t) -> !rotarIds.isEmpty() ? Instant.EPOCH : t.getCreadoEn(),
-                                Comparator.nullsLast(Comparator.reverseOrder())))
-                .toList();
-
-        List<TrackEntity> candidatos = diversificarCola(ordenados);
-
-        Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
-
-        TrackEntity actual = null;
-        if (actualId != null && !actualId.isBlank() && !bloqueados.contains(actualId)) {
-            actual = todos.stream()
-                    .filter(t -> t.getId().equals(actualId))
-                    .findFirst()
-                    .orElse(null);
-        }
-
-        if (candidatos.isEmpty()) {
+        if (disponibles.isEmpty()) {
             return new EstadoRecomendacion(
                     actual != null ? toDto(actual) : null,
                     List.of(),
@@ -481,19 +560,64 @@ public class CatalogoService {
                     mapaAfinidad,
                     artistasFavoritos,
                     todos.size(),
-                    discoveryService.apiActiva()
+                    true,
+                    discoveryService.iaActiva()
             );
         }
 
-        if (actual == null && excluirId != null) {
-            actual = candidatos.stream()
-                    .filter(t -> !t.getId().equals(excluirId))
-                    .findFirst()
-                    .orElse(candidatos.get(0));
+        Categoria estiloActivo = filtro != null
+                ? filtro
+                : (actual != null ? actual.getCategoria() : null);
+        String claveArtistaActual = actual != null ? claveArtistaPrincipal(actual.getArtista()) : null;
+        boolean tieneContextoVivo = (actualId != null && !actualId.isBlank()) || !rotarIds.isEmpty();
+
+        // Excluimos la canción que ya está sonando de las tarjetas principales para no duplicarla en el Top 12
+        String idActualElegido = actual != null ? actual.getId() : null;
+        List<TrackEntity> poolRecomendaciones = new ArrayList<>(disponibles.stream()
+                .filter(t -> !t.getId().equals(idActualElegido))
+                .toList());
+
+        if (!rotarIds.isEmpty()) {
+            Collections.shuffle(poolRecomendaciones);
         }
 
-        if (actual == null) {
-            actual = candidatos.get(0);
+        Map<String, Integer> puntajes = new HashMap<>(poolRecomendaciones.size());
+        for (TrackEntity t : poolRecomendaciones) {
+            puntajes.put(t.getId(), calcularPuntaje(
+                    t,
+                    perfil,
+                    estiloActivo,
+                    claveArtistaActual,
+                    afinidadArtista,
+                    bonoRecienteCat,
+                    vistos,
+                    recienAgregadosIds,
+                    rotarIds,
+                    ahora,
+                    tieneContextoVivo
+            ));
+        }
+
+        List<TrackEntity> ordenados = poolRecomendaciones.stream()
+                .sorted(Comparator.comparingInt((TrackEntity t) -> puntajes.getOrDefault(t.getId(), 0)).reversed()
+                        .thenComparing((TrackEntity t) -> tieneContextoVivo ? Instant.EPOCH : t.getCreadoEn(),
+                                Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+
+        List<TrackEntity> candidatos = new ArrayList<>(diversificarColaContextual(
+                ordenados,
+                estiloActivo,
+                claveArtistaActual,
+                afinidadArtista,
+                tieneContextoVivo
+        ));
+
+        // Si la canción actual no tiene LIKE ni DISLIKE, la dejamos al final de la cola completa (fuera del Top 12)
+        if (actual != null
+                && !favoritosIds.contains(actual.getId())
+                && !bloqueados.contains(actual.getId())
+                && (filtro == null || actual.getCategoria() == filtro)) {
+            candidatos.add(actual);
         }
 
         List<Track> listaEstable = candidatos.stream()
@@ -501,14 +625,140 @@ public class CatalogoService {
                 .toList();
 
         return new EstadoRecomendacion(
-                toDto(actual),
+                actual != null ? toDto(actual) : null,
                 listaEstable,
                 extraerFavoritos(todos, favoritosIds, bloqueados),
                 mapaAfinidad,
                 artistasFavoritos,
                 todos.size(),
-                discoveryService.apiActiva()
+                true,
+                discoveryService.iaActiva()
         );
+    }
+
+    /**
+     * Diversifica por artista manteniendo 100% el estilo que está sonando mientras haya canciones disponibles de ese estilo.
+     * Elimina el antiguo zig-zag obligatorio de categorías y permite hasta 2 temas del artista en reproducción / favorito.
+     */
+    private List<TrackEntity> diversificarColaContextual(
+            List<TrackEntity> ordenados,
+            Categoria estiloActivo,
+            String claveArtistaActual,
+            Map<String, Integer> afinidadArtista,
+            boolean permitirDosDeArtistaPreferido) {
+        if (ordenados.size() <= 2) return ordenados;
+
+        List<TrackEntity> mismoEstilo = new ArrayList<>();
+        List<TrackEntity> otrosEstilos = new ArrayList<>();
+        for (TrackEntity t : ordenados) {
+            if (estiloActivo == null || t.getCategoria() == estiloActivo) {
+                mismoEstilo.add(t);
+            } else {
+                otrosEstilos.add(t);
+            }
+        }
+
+        List<TrackEntity> resultado = new ArrayList<>(ordenados.size());
+        Map<String, Integer> conteoArtistaTop12 = new HashMap<>();
+        List<TrackEntity> diferidosMismoEstilo = new ArrayList<>();
+        List<TrackEntity> diferidosOtrosEstilos = new ArrayList<>();
+        String ultimoArtista = null;
+
+        // Fase 1: Llenar el Top 12 priorizando 100% el estilo que está sonando sin violar el cupo máximo por artista
+        ultimoArtista = seleccionarRespetandoCupoTop12(
+                mismoEstilo,
+                resultado,
+                diferidosMismoEstilo,
+                conteoArtistaTop12,
+                ultimoArtista,
+                claveArtistaActual,
+                afinidadArtista,
+                permitirDosDeArtistaPreferido
+        );
+        ultimoArtista = seleccionarRespetandoCupoTop12(
+                otrosEstilos,
+                resultado,
+                diferidosOtrosEstilos,
+                conteoArtistaTop12,
+                ultimoArtista,
+                claveArtistaActual,
+                afinidadArtista,
+                permitirDosDeArtistaPreferido
+        );
+
+        // Fase 2: Agregar el resto del catálogo fuera del Top 12 (o completar si había <12 artistas únicos en total)
+        resultado.addAll(diferidosMismoEstilo);
+        resultado.addAll(diferidosOtrosEstilos);
+
+        return resultado;
+    }
+
+    private String seleccionarRespetandoCupoTop12(
+            List<TrackEntity> grupo,
+            List<TrackEntity> resultado,
+            List<TrackEntity> diferidos,
+            Map<String, Integer> conteoArtistaTop12,
+            String ultimoArtistaInicial,
+            String claveArtistaActual,
+            Map<String, Integer> afinidadArtista,
+            boolean permitirDosDeArtistaPreferido) {
+        List<TrackEntity> pendientes = new ArrayList<>(grupo);
+        String ultimoArtista = ultimoArtistaInicial;
+
+        while (!pendientes.isEmpty()) {
+            if (resultado.size() >= 12) {
+                diferidos.addAll(pendientes);
+                break;
+            }
+
+            int elegidoIdx = -1;
+            for (int i = 0; i < pendientes.size(); i++) {
+                String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
+                int maxCupo = cupoMaximoArtistaTop12(clave, claveArtistaActual, afinidadArtista, permitirDosDeArtistaPreferido);
+                if (conteoArtistaTop12.getOrDefault(clave, 0) < maxCupo && !clave.equals(ultimoArtista)) {
+                    elegidoIdx = i;
+                    break;
+                }
+            }
+            if (elegidoIdx == -1) {
+                for (int i = 0; i < pendientes.size(); i++) {
+                    String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
+                    int maxCupo = cupoMaximoArtistaTop12(clave, claveArtistaActual, afinidadArtista, permitirDosDeArtistaPreferido);
+                    if (conteoArtistaTop12.getOrDefault(clave, 0) < maxCupo) {
+                        elegidoIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            if (elegidoIdx == -1) {
+                // Todos los restantes en este grupo ya alcanzaron su cupo en el Top 12: diferirlos para después del Top 12
+                diferidos.addAll(pendientes);
+                break;
+            }
+
+            TrackEntity elegido = pendientes.remove(elegidoIdx);
+            String claveElegido = claveArtistaPrincipal(elegido.getArtista());
+            conteoArtistaTop12.merge(claveElegido, 1, Integer::sum);
+            resultado.add(elegido);
+            ultimoArtista = claveElegido;
+        }
+
+        return ultimoArtista;
+    }
+
+    private int cupoMaximoArtistaTop12(
+            String claveArtista,
+            String claveArtistaActual,
+            Map<String, Integer> afinidadArtista,
+            boolean permitirDosDeArtistaPreferido) {
+        if (!permitirDosDeArtistaPreferido) {
+            return 1;
+        }
+        if (claveArtista.equals(claveArtistaActual) || afinidadArtista.getOrDefault(claveArtista, 0) > 0) {
+            return 2;
+        }
+        return 1;
     }
 
     private void sincronizarAfinidadExacta(
@@ -558,19 +808,19 @@ public class CatalogoService {
             List<InteraccionEntity> interacciones) {
         Map<String, String> artistaPorTrack = new HashMap<>();
         for (TrackEntity t : todos) {
-            artistaPorTrack.put(t.getId(), t.getArtista());
+            artistaPorTrack.put(t.getId(), claveArtistaPrincipal(t.getArtista()));
         }
 
         Map<String, Integer> mapa = new HashMap<>();
         Set<String> votosUnicos = new HashSet<>();
         for (InteraccionEntity inter : interacciones) {
-            String artista = artistaPorTrack.get(inter.getTrackId());
-            if (artista == null) continue;
+            String claveArtista = artistaPorTrack.get(inter.getTrackId());
+            if (claveArtista == null) continue;
             if (!votosUnicos.add(inter.getTipo() + ":" + inter.getTrackId())) continue;
             if (inter.getTipo() == TipoVoto.LIKE) {
-                mapa.merge(artista, 3, Integer::sum);
+                mapa.merge(claveArtista, 3, Integer::sum);
             } else if (inter.getTipo() == TipoVoto.DISLIKE) {
-                mapa.merge(artista, -3, Integer::sum);
+                mapa.merge(claveArtista, -4, Integer::sum);
             }
         }
         return mapa;
@@ -579,11 +829,32 @@ public class CatalogoService {
     private List<String> extraerArtistasFavoritos(
             List<TrackEntity> todos,
             List<InteraccionEntity> interacciones) {
-        return calcularAfinidadPorArtista(todos, interacciones).entrySet().stream()
+        Map<String, String> nombreVisiblePorClave = new HashMap<>();
+        Map<String, String> clavePorTrack = new HashMap<>();
+        for (TrackEntity t : todos) {
+            String clave = claveArtistaPrincipal(t.getArtista());
+            clavePorTrack.put(t.getId(), clave);
+            nombreVisiblePorClave.putIfAbsent(clave, t.getArtista());
+        }
+
+        Map<String, Integer> puntajes = new HashMap<>();
+        Set<String> votosUnicos = new HashSet<>();
+        for (InteraccionEntity inter : interacciones) {
+            String clave = clavePorTrack.get(inter.getTrackId());
+            if (clave == null) continue;
+            if (!votosUnicos.add(inter.getTipo() + ":" + inter.getTrackId())) continue;
+            if (inter.getTipo() == TipoVoto.LIKE) {
+                puntajes.merge(clave, 3, Integer::sum);
+            } else if (inter.getTipo() == TipoVoto.DISLIKE) {
+                puntajes.merge(clave, -3, Integer::sum);
+            }
+        }
+
+        return puntajes.entrySet().stream()
                 .filter(e -> e.getValue() > 0)
                 .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
                 .limit(5)
-                .map(Map.Entry::getKey)
+                .map(e -> nombreVisiblePorClave.getOrDefault(e.getKey(), e.getKey()))
                 .toList();
     }
 
@@ -603,21 +874,32 @@ public class CatalogoService {
         return resultado;
     }
 
-    private List<YouTubeDiscoveryService.ArtistaSemilla> extraerSemillasRecientes(
+    private List<YouTubeDiscoveryService.ArtistaSemilla> extraerSemillasContextuales(
             List<TrackEntity> todos,
             List<InteraccionEntity> interacciones,
-            Categoria filtro) {
+            TrackEntity actualTrack,
+            Categoria estiloObjetivo) {
         Map<String, TrackEntity> porId = new HashMap<>();
         for (TrackEntity t : todos) {
             porId.put(t.getId(), t);
         }
 
         Map<String, YouTubeDiscoveryService.ArtistaSemilla> semillas = new LinkedHashMap<>();
+
+        // Semilla #1: la canción que está sonando ahora mismo (fidelidad inmediata a lo que escuchás)
+        if (actualTrack != null && (estiloObjetivo == null || actualTrack.getCategoria() == estiloObjetivo)) {
+            semillas.put(
+                    claveArtistaPrincipal(actualTrack.getArtista()),
+                    new YouTubeDiscoveryService.ArtistaSemilla(actualTrack.getArtista(), actualTrack.getCategoria())
+            );
+        }
+
+        // Semillas siguientes: tus Me gusta de ese mismo estilo
         for (InteraccionEntity inter : interacciones) {
             if (inter.getTipo() != TipoVoto.LIKE) continue;
             TrackEntity track = porId.get(inter.getTrackId());
             if (track == null) continue;
-            if (filtro != null && track.getCategoria() != filtro) continue;
+            if (estiloObjetivo != null && track.getCategoria() != estiloObjetivo) continue;
 
             String clave = claveArtistaPrincipal(track.getArtista());
             semillas.putIfAbsent(clave, new YouTubeDiscoveryService.ArtistaSemilla(track.getArtista(), track.getCategoria()));
@@ -625,14 +907,16 @@ public class CatalogoService {
         }
 
         if (semillas.isEmpty()) {
-            todos.stream()
-                    .filter(t -> "USUARIO".equalsIgnoreCase(t.getOrigen()))
-                    .filter(t -> filtro == null || t.getCategoria() == filtro)
-                    .sorted(Comparator.comparing(TrackEntity::getCreadoEn, Comparator.nullsLast(Comparator.reverseOrder())))
-                    .forEach(t -> semillas.putIfAbsent(
-                            claveArtistaPrincipal(t.getArtista()),
-                            new YouTubeDiscoveryService.ArtistaSemilla(t.getArtista(), t.getCategoria())
-                    ));
+            for (InteraccionEntity inter : interacciones) {
+                if (inter.getTipo() != TipoVoto.LIKE) continue;
+                TrackEntity track = porId.get(inter.getTrackId());
+                if (track == null) continue;
+                semillas.putIfAbsent(
+                        claveArtistaPrincipal(track.getArtista()),
+                        new YouTubeDiscoveryService.ArtistaSemilla(track.getArtista(), track.getCategoria())
+                );
+                if (semillas.size() >= 4) break;
+            }
         }
 
         return new ArrayList<>(semillas.values());
@@ -659,76 +943,11 @@ public class CatalogoService {
         return bono;
     }
 
-    private List<TrackEntity> diversificarCola(List<TrackEntity> ordenados) {
-        if (ordenados.size() <= 2) return ordenados;
-        List<TrackEntity> pendientes = new ArrayList<>(ordenados);
-        List<TrackEntity> resultado = new ArrayList<>(ordenados.size());
-        Set<String> artistasTop12 = new HashSet<>();
-        String ultimoArtista = null;
-        Categoria ultimaCategoria = null;
-
-        while (!pendientes.isEmpty()) {
-            boolean enTop12 = resultado.size() < 12;
-            int elegidoIdx = -1;
-
-            if (enTop12) {
-                // Priorizamos artista NO repetido en el top 12 y categoría distinta a la anterior
-                for (int i = 0; i < pendientes.size(); i++) {
-                    TrackEntity t = pendientes.get(i);
-                    String clave = claveArtistaPrincipal(t.getArtista());
-                    if (!artistasTop12.contains(clave) && t.getCategoria() != ultimaCategoria) {
-                        elegidoIdx = i;
-                        break;
-                    }
-                }
-                // Si no, artista NO repetido en el top 12 aunque repita categoría
-                if (elegidoIdx == -1) {
-                    for (int i = 0; i < pendientes.size(); i++) {
-                        String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
-                        if (!artistasTop12.contains(clave)) {
-                            elegidoIdx = i;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (elegidoIdx == -1) {
-                for (int i = 0; i < pendientes.size(); i++) {
-                    TrackEntity t = pendientes.get(i);
-                    String clave = claveArtistaPrincipal(t.getArtista());
-                    if (!clave.equals(ultimoArtista) && t.getCategoria() != ultimaCategoria) {
-                        elegidoIdx = i;
-                        break;
-                    }
-                }
-            }
-            if (elegidoIdx == -1) {
-                for (int i = 0; i < pendientes.size(); i++) {
-                    String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
-                    if (!clave.equals(ultimoArtista)) {
-                        elegidoIdx = i;
-                        break;
-                    }
-                }
-            }
-            if (elegidoIdx == -1) elegidoIdx = 0;
-
-            TrackEntity elegido = pendientes.remove(elegidoIdx);
-            String claveElegido = claveArtistaPrincipal(elegido.getArtista());
-            if (enTop12) {
-                artistasTop12.add(claveElegido);
-            }
-            resultado.add(elegido);
-            ultimoArtista = claveElegido;
-            ultimaCategoria = elegido.getCategoria();
-        }
-        return resultado;
-    }
-
     static String claveArtistaPrincipal(String artista) {
         if (artista == null || artista.isBlank()) return "varios";
-        String norm = artista.toLowerCase(Locale.ROOT).trim();
+        String norm = YouTubeDiscoveryService.limpiarNombreCanalOArtista(artista)
+                .toLowerCase(Locale.ROOT)
+                .trim();
         for (String sep : new String[]{",", " x ", " feat", " ft.", " & ", " / "}) {
             int idx = norm.indexOf(sep);
             if (idx > 0) {
@@ -741,29 +960,49 @@ public class CatalogoService {
     private int calcularPuntaje(
             TrackEntity track,
             UsuarioPerfilEntity perfil,
+            Categoria estiloActivo,
+            String claveArtistaActual,
             Map<String, Integer> afinidadArtista,
             Map<Categoria, Integer> bonoRecienteCat,
             Set<String> vistos,
             Set<String> recienAgregadosIds,
             Set<String> rotarIds,
-            Instant ahora) {
-        int pesoCategoria = Math.min(perfil.obtenerAfinidad(track.getCategoria()), 10) * 5;
+            Instant ahora,
+            boolean aplicarVariacionViva) {
+
+        String claveArtista = claveArtistaPrincipal(track.getArtista());
+        int bonoEstiloActivo = (estiloActivo != null && track.getCategoria() == estiloActivo) ? 1400 : 0;
+        int bonoMismoArtista = (claveArtistaActual != null && claveArtistaActual.equals(claveArtista)) ? 115 : 0;
+
+        // Sin el antiguo tope de Math.min(afinidad, 10) para respetar la proporción real de gustos (ej. POP +30 vs PHONK +12)
+        int pesoCategoria = perfil.obtenerAfinidad(track.getCategoria()) * 5;
         int pesoReciente = bonoRecienteCat.getOrDefault(track.getCategoria(), 0);
-        int pesoArtista = Math.min(afinidadArtista.getOrDefault(track.getArtista(), 0), 9) * 8;
+        int pesoArtista = Math.min(afinidadArtista.getOrDefault(claveArtista, 0), 24) * 6;
         int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
-        int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 140 : 0;
-        int penalizacionRotacion = rotarIds.contains(track.getId()) ? -800 : 0;
+        int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 160 : 0;
+        int variacionViva = aplicarVariacionViva ? ThreadLocalRandom.current().nextInt(0, 44) : 0;
+        int penalizacionRotacion = rotarIds.contains(track.getId()) ? -950 : 0;
         int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;
-        return track.getPuntajeBase() + pesoCategoria + pesoReciente + pesoArtista
-                + bonoFrescura + bonoLoteNuevo + penalizacionRotacion + penalizacionVisto;
+
+        return track.getPuntajeBase()
+                + bonoEstiloActivo
+                + bonoMismoArtista
+                + pesoCategoria
+                + pesoReciente
+                + pesoArtista
+                + bonoFrescura
+                + bonoLoteNuevo
+                + variacionViva
+                + penalizacionRotacion
+                + penalizacionVisto;
     }
 
     private int calcularBonoFrescura(Instant creadoEn, Instant ahora) {
         if (creadoEn == null) return 0;
         long minutos = Duration.between(creadoEn, ahora).toMinutes();
-        if (minutos < 20) return 55;
-        if (minutos < 180) return 28;
-        if (minutos < 1440) return 12;
+        if (minutos < 20) return 45;
+        if (minutos < 180) return 22;
+        if (minutos < 1440) return 10;
         return 0;
     }
 
@@ -793,17 +1032,20 @@ public class CatalogoService {
         if ("USUARIO".equalsIgnoreCase(entity.getOrigen()) || et.equalsIgnoreCase("Tu música")) {
             return "Agregado por vos";
         }
+        if ("YOUTUBE_OAUTH".equalsIgnoreCase(entity.getOrigen()) || et.equalsIgnoreCase("Tu cuenta de YouTube")) {
+            return "De tus Me gusta de YouTube";
+        }
+        if (et.startsWith("Gemini IA")) {
+            return et;
+        }
+        if (et.startsWith("Más de ") || et.startsWith("Porque escuchás ") || et.startsWith("Similar a ") || et.startsWith("Basado en ")) {
+            return et;
+        }
         if (et.startsWith("Para vos · ")) {
             return "Porque escuchás " + et.substring("Para vos · ".length());
         }
-        if (et.startsWith("Similar a ")) {
-            return et;
-        }
         if (et.startsWith("Nuevo estilo")) {
             return et.replace("Nuevo estilo", "Joyita nueva");
-        }
-        if (et.startsWith("Basado en ")) {
-            return et;
         }
         if (et.equalsIgnoreCase("Búsqueda")) {
             return "Resultado de búsqueda";

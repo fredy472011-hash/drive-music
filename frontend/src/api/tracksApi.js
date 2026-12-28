@@ -80,3 +80,18 @@ export async function descubrirVideos(categoria, consulta, actualId, rotarIds) {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
+export async function sincronizarLikesYoutube(actualId) {
+  const params = new URLSearchParams();
+  if (actualId) params.set('actualId', actualId);
+  const query = params.toString();
+  const res = await fetch(
+    `${API_BASE}/api/tracks/sincronizar-youtube${query ? `?${query}` : ''}`,
+    {
+      method: 'POST',
+      credentials: 'include',
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}

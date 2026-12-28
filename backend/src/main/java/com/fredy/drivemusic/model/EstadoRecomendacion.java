@@ -10,5 +10,17 @@ public record EstadoRecomendacion(
         Map<Categoria, Integer> afinidad,
         List<String> artistasFavoritos,
         int totalCatalogo,
-        boolean usaYoutubeApi
-) {}
+        boolean usaYoutubeApi,
+        boolean usaGeminiIa
+) {
+    public EstadoRecomendacion(
+            Track actual,
+            List<Track> cola,
+            List<Track> favoritos,
+            Map<Categoria, Integer> afinidad,
+            List<String> artistasFavoritos,
+            int totalCatalogo,
+            boolean usaYoutubeApi) {
+        this(actual, cola, favoritos, afinidad, artistasFavoritos, totalCatalogo, usaYoutubeApi, false);
+    }
+}

@@ -206,8 +206,124 @@ class CatalogoServiceTest {
 
         var resp = service.descubrirNuevos("test-user", null, "Michael Jackson", idActual);
 
-        assertEquals(4, resp.resultadosBusqueda().size());
-        assertTrue(resp.resultadosBusqueda().stream().allMatch(t -> t.artista().equals("Michael Jackson")));
+        assertTrue(resp.resultadosBusqueda().size() >= 4);
+        assertTrue(resp.resultadosBusqueda().stream()
+                .allMatch(t -> t.artista().toLowerCase().contains("michael jackson")
+                        || t.titulo().toLowerCase().contains("michael jackson")));
         assertEquals(idActual, resp.estado().actual().id());
+    }
+
+    @Test
+    void ronda1_mantieneCienPorCientoEstiloActualEIncluyeOtroTemaDelMismoArtista() {
+        trackRepository.save(new TrackEntity("mj-play", "mj000000001", "Michael Jackson - Rock With You", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("mj-hit1", "mj000000002", "Michael Jackson - Billie Jean", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("mj-hit2", "mj000000003", "Michael Jackson - Beat It", "Michael Jackson", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        for (int i = 1; i <= 12; i++) {
+            trackRepository.save(new TrackEntity(
+                    "pop-" + i,
+                    String.format("pp%09d", i),
+                    "Artista Pop " + i + " - Hit " + i,
+                    "Artista Pop " + i,
+                    "PopChannel",
+                    Categoria.POP,
+                    "Pop",
+                    14,
+                    "YOUTUBE_API"
+            ));
+        }
+        for (int i = 1; i <= 10; i++) {
+            trackRepository.save(new TrackEntity(
+                    "phonk-" + i,
+                    String.format("pk%09d", i),
+                    "Phonk Artist " + i + " - Drift " + i,
+                    "Phonk Artist " + i,
+                    "PhonkChannel",
+                    Categoria.DRIFT_PHONK,
+                    "Phonk",
+                    14,
+                    "YOUTUBE_API"
+            ));
+        }
+
+        // Simulamos afinidad POP alta y canción actual de Michael Jackson (POP)
+        service.registrarVoto("fredy", "pop-1", TipoVoto.LIKE, null, "mj-play");
+        service.registrarVoto("fredy", "pop-2", TipoVoto.LIKE, null, "mj-play");
+        EstadoRecomendacion estado = service.obtenerEstado("fredy", null, "mj-play");
+
+        var top12 = estado.cola().stream()
+                .filter(t -> !t.id().equals("mj-play"))
+                .limit(12)
+                .toList();
+
+        assertEquals(12, top12.size());
+        // 100% de las 12 tarjetas deben ser del estilo que está sonando (POP)
+        assertTrue(top12.stream().allMatch(t -> t.categoria() == Categoria.POP));
+        // Debe recomendar otros hits de Michael Jackson sin repetir Rock With You
+        assertTrue(top12.stream().anyMatch(t -> t.artista().equals("Michael Jackson")));
+        assertFalse(top12.stream().anyMatch(t -> t.id().equals("mj-play")));
+    }
+
+    @Test
+    void ronda2_busquedaSinTildesYParserInnerTubeFiltraShortsMixesYNavidad() {
+        trackRepository.save(new TrackEntity("bb-1", "Cr8K88UcO0s", "Bad Bunny - Tití Me Preguntó (Video Oficial)", "Bad Bunny", "Bad Bunny", Categoria.MIX_URBANO, "Urbano", 15, "YOUTUBE_API"));
+
+        assertTrue(YouTubeDiscoveryService.coincideConBusqueda(
+                "Bad Bunny - Tití Me Preguntó (Video Oficial)",
+                "Bad Bunny",
+                "Bad Bunny",
+                "titi me pregunto"
+        ));
+        assertFalse(YouTubeDiscoveryService.coincideConBusqueda(
+                "You better start studying now",
+                "Lofi Girl",
+                "Lofi Girl",
+                "bad bunny"
+        ));
+
+        String sampleInnerTubeJson = """
+                {"contents":[
+                  {"videoRenderer":{"videoId":"Cr8K88UcO0s","title":{"runs":[{"text":"Bad Bunny - Tit\\u00ed Me Pregunt\\u00f3 (Video Oficial)"}]},"ownerText":{"runs":[{"text":"Bad Bunny"}]},"lengthText":{"accessibility":{"accessibilityData":{"label":"4 minutos y 3 segundos"}},"simpleText":"4:03"}}},
+                  {"videoRenderer":{"videoId":"short111111","title":{"runs":[{"text":"Bad Bunny #shorts clip"}]},"ownerText":{"runs":[{"text":"Shorts"}]},"lengthText":{"accessibility":{"accessibilityData":{"label":"29 segundos"}},"simpleText":"0:29"}}},
+                  {"videoRenderer":{"videoId":"xmas1111111","title":{"runs":[{"text":"Christina Aguilera - This Christmas"}]},"ownerText":{"runs":[{"text":"CA"}]},"lengthText":{"accessibility":{"accessibilityData":{"label":"3 minutos"}},"simpleText":"3:30"}}},
+                  {"videoRenderer":{"videoId":"mix1hour111","title":{"runs":[{"text":"Bad Bunny Mix 2026"}]},"ownerText":{"runs":[{"text":"Mix"}]},"lengthText":{"accessibility":{"accessibilityData":{"label":"1 hora"}},"simpleText":"1:15:00"}}}
+                ]}
+                """;
+        var parseados = YouTubeDiscoveryService.parsearRespuestaInnerTube(
+                sampleInnerTubeJson,
+                Categoria.MIX_URBANO,
+                10,
+                "Búsqueda",
+                null,
+                false
+        );
+        assertEquals(1, parseados.size());
+        assertEquals("Cr8K88UcO0s", parseados.get(0).getYoutubeId());
+        assertTrue(parseados.get(0).getTitulo().contains("Tití Me Preguntó"));
+
+        var sugerenciasIa = GeminiCuratorService.parsearSugerenciasJson("""
+                [{"artista":"Michael Jackson","cancion":"Human Nature","motivo":"Pop ochentoso suave"}]
+                """);
+        assertEquals(1, sugerenciasIa.size());
+        assertEquals("Michael Jackson", sugerenciasIa.get(0).artista());
+    }
+
+    @Test
+    void ronda3_cambiarDeCancionPivotaCienPorCientoAlNuevoEstilo() {
+        for (int i = 1; i <= 16; i++) {
+            trackRepository.save(new TrackEntity("pop-r3-" + i, String.format("pr%09d", i), "Pop " + i, "PopArt " + i, "C", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+            trackRepository.save(new TrackEntity("dp-r3-" + i, String.format("dr%09d", i), "Phonk " + i, "PhonkArt " + i, "C", Categoria.DRIFT_PHONK, "Phonk", 14, "YOUTUBE_API"));
+        }
+
+        // Aunque el usuario tenga más likes históricos en POP, al poner un tema DRIFT_PHONK los 12 cuadros pasan 100% a DRIFT_PHONK
+        service.registrarVoto("fredy-r3", "pop-r3-1", TipoVoto.LIKE, null, "pop-r3-2");
+        service.registrarVoto("fredy-r3", "pop-r3-3", TipoVoto.LIKE, null, "pop-r3-2");
+
+        EstadoRecomendacion escuchandoPop = service.obtenerEstado("fredy-r3", null, "pop-r3-2");
+        assertTrue(escuchandoPop.cola().stream().limit(12).allMatch(t -> t.categoria() == Categoria.POP));
+
+        EstadoRecomendacion escuchandoPhonk = service.obtenerEstado("fredy-r3", null, "dp-r3-1");
+        var top12Phonk = escuchandoPhonk.cola().stream().filter(t -> !t.id().equals("dp-r3-1")).limit(12).toList();
+        assertEquals(12, top12Phonk.size());
+        assertTrue(top12Phonk.stream().allMatch(t -> t.categoria() == Categoria.DRIFT_PHONK));
     }
 }
