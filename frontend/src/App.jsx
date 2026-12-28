@@ -6,6 +6,7 @@ import {
   descubrirVideos,
   obtenerAuthStatus,
   obtenerEstado,
+  registrarEscucha,
   sincronizarLikesYoutube,
   votarTrack,
 } from './api/tracksApi';
@@ -50,6 +51,8 @@ const ESTADO_VACIO = {
   artistasFavoritos: [],
   totalCatalogo: 0,
   usaYoutubeApi: false,
+  minutosEscuchadosTotales: 0,
+  topEscuchadas: [],
 };
 
 function leerEstadoCache() {
@@ -116,6 +119,7 @@ export default function App() {
   const erroresSeguidosRef = useRef(0);
   const ultimoAutoSkipTsRef = useRef(0);
   const autoDescubriendoRef = useRef(false);
+  const escuchaAccRef = useRef({ trackId: null, segundos: 0 });
 
   useEffect(() => {
     estadoActualRef.current = estado.actual;
@@ -134,6 +138,8 @@ export default function App() {
           artistasFavoritos: estado.artistasFavoritos || [],
           totalCatalogo: estado.totalCatalogo || 0,
           usaYoutubeApi: Boolean(estado.usaYoutubeApi),
+          minutosEscuchadosTotales: estado.minutosEscuchadosTotales || 0,
+          topEscuchadas: estado.topEscuchadas || [],
         })
       );
     } catch {
@@ -192,6 +198,77 @@ export default function App() {
       ultimoContadoRef.current = id;
     }
   }, [estado.actual?.id]);
+
+  const enviarEscuchaPendiente = useCallback((completa = false, trackIdForzado = null) => {
+    const acc = escuchaAccRef.current;
+    const targetId = trackIdForzado || acc.trackId;
+    if (!targetId) return;
+
+    const mismoTrack = acc.trackId === targetId;
+    const enteros = mismoTrack ? Math.floor(acc.segundos) : 0;
+
+    if (enteros < 1) {
+      if (completa && mismoTrack) {
+        acc.segundos = 0;
+        registrarEscucha(targetId, 1, true).catch(() => {});
+      }
+      return;
+    }
+
+    if (completa) {
+      acc.segundos = 0;
+    } else {
+      acc.segundos = Math.max(0, acc.segundos - enteros);
+    }
+
+    registrarEscucha(targetId, Math.min(120, enteros), completa).catch(() => {});
+  }, []);
+
+  const actualTrackId = estado.actual?.id;
+  useEffect(() => {
+    if (!reproduciendo || buffering || !actualTrackId) return undefined;
+
+    if (escuchaAccRef.current.trackId && escuchaAccRef.current.trackId !== actualTrackId) {
+      enviarEscuchaPendiente(false);
+      escuchaAccRef.current = { trackId: actualTrackId, segundos: 0 };
+    } else if (!escuchaAccRef.current.trackId) {
+      escuchaAccRef.current = { trackId: actualTrackId, segundos: 0 };
+    }
+
+    let ultimoTs = Date.now();
+    const intervalId = window.setInterval(() => {
+      const ahora = Date.now();
+      const deltaSeg = Math.min(2.5, Math.max(0, (ahora - ultimoTs) / 1000));
+      ultimoTs = ahora;
+      escuchaAccRef.current.segundos += deltaSeg;
+      if (escuchaAccRef.current.segundos >= 15) {
+        enviarEscuchaPendiente(false);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      enviarEscuchaPendiente(false);
+    };
+  }, [reproduciendo, buffering, actualTrackId, enviarEscuchaPendiente]);
+
+  useEffect(() => {
+    function manejarOcultamiento() {
+      if (document.visibilityState === 'hidden') {
+        enviarEscuchaPendiente(false);
+      }
+    }
+    function manejarSalida() {
+      enviarEscuchaPendiente(false);
+    }
+
+    document.addEventListener('visibilitychange', manejarOcultamiento);
+    window.addEventListener('beforeunload', manejarSalida);
+    return () => {
+      document.removeEventListener('visibilitychange', manejarOcultamiento);
+      window.removeEventListener('beforeunload', manejarSalida);
+    };
+  }, [enviarEscuchaPendiente]);
 
   const cargarEstado = useCallback(async (cat, actualId, conservarCola = false) => {
     setError('');
@@ -766,7 +843,10 @@ export default function App() {
           artistasFavoritos={estado.artistasFavoritos}
           temasSesion={temasSesion}
           totalFavoritos={estado.favoritos?.length ?? 0}
+          minutosEscuchadosTotales={estado.minutosEscuchadosTotales || 0}
+          topEscuchadas={estado.topEscuchadas || []}
           onBuscarArtista={buscarArtistaRapido}
+          onElegirCancion={elegirCancion}
         />
 
         <div className="sidebar-favs" aria-label="Tus canciones favoritas">
@@ -985,7 +1065,10 @@ export default function App() {
                   puedeAnterior={historialIds.length > 0}
                   onAnterior={manejarAnterior}
                   onSiguiente={() => manejarVoto('SKIP')}
-                  onEnded={() => manejarVoto('SKIP', null, true)}
+                  onEnded={() => {
+                    enviarEscuchaPendiente(true, actual.id);
+                    manejarVoto('SKIP', null, true);
+                  }}
                   onErrorVideo={manejarErrorVideo}
                   onPlayingChange={handlePlayingChange}
                   onBufferingChange={setBuffering}

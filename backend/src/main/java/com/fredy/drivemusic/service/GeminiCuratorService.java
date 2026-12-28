@@ -94,14 +94,39 @@ public class GeminiCuratorService {
             Categoria estiloObjetivo,
             List<String> artistasFavoritos,
             List<String> ultimasCancionesFavoritas) {
+        return curarParaCancionActual(
+                artistaActual,
+                tituloActual,
+                estiloObjetivo,
+                artistasFavoritos,
+                ultimasCancionesFavoritas,
+                List.of()
+        );
+    }
+
+    public List<SugerenciaIa> curarParaCancionActual(
+            String artistaActual,
+            String tituloActual,
+            Categoria estiloObjetivo,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas,
+            List<String> topCancionesEscuchadas) {
         if (!iaActiva()) {
             return List.of();
         }
 
         String artistaBase = (artistaActual == null || artistaActual.isBlank()) ? "Varios" : artistaActual.trim();
         String tituloBase = (tituloActual == null || tituloActual.isBlank()) ? artistaBase : tituloActual.trim();
+
+        String topEscuchadasTexto = (topCancionesEscuchadas == null || topCancionesEscuchadas.isEmpty())
+                ? ""
+                : String.join("; ", topCancionesEscuchadas.stream().limit(5).toList());
+        String topCacheSuffix = topEscuchadasTexto.isEmpty()
+                ? ""
+                : ":" + Integer.toHexString(topEscuchadasTexto.hashCode());
+
         String cacheKey = "rec:" + artistaBase.toLowerCase(Locale.ROOT) + ":"
-                + tituloBase.toLowerCase(Locale.ROOT) + ":" + estiloObjetivo;
+                + tituloBase.toLowerCase(Locale.ROOT) + ":" + estiloObjetivo + topCacheSuffix;
         List<SugerenciaIa> enCache = leerCache(cacheKey);
         if (enCache != null) {
             return enCache;
@@ -115,11 +140,15 @@ public class GeminiCuratorService {
                 ? artistaBase + " - " + tituloBase
                 : String.join("; ", ultimasCancionesFavoritas.stream().limit(10).toList());
 
+        String lineaTopEscuchadas = topEscuchadasTexto.isEmpty()
+                ? ""
+                : "\nCanciones que MÁS MINUTOS escucha (preferencia real de escucha): " + limpiarComillas(topEscuchadasTexto) + ".";
+
         String prompt = """
                 Actuá como DJ y curador musical experto de una radio personalizada.
                 El usuario está escuchando AHORA: "%s" de "%s" (estilo: %s).
                 Artistas favoritos: %s.
-                Sus últimos Me gusta reales (su ADN musical exacto): %s.
+                Sus últimos Me gusta reales (su ADN musical exacto): %s.%s
 
                 Sugerí exactamente 10 canciones OFICIALES DE ESTUDIO reales que le van a encantar y mantengan la vibra de lo que está escuchando + sus últimos Me gusta:
                 - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s").
@@ -135,6 +164,7 @@ public class GeminiCuratorService {
                 descripcionEstilo(estiloObjetivo),
                 limpiarComillas(favs),
                 limpiarComillas(cancionesFavTexto),
+                lineaTopEscuchadas,
                 limpiarComillas(artistaBase),
                 limpiarComillas(tituloBase),
                 limpiarComillas(artistaBase)

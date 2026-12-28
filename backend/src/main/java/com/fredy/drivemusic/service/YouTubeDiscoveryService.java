@@ -264,6 +264,27 @@ public class YouTubeDiscoveryService {
             String tituloActual,
             List<String> artistasFavoritos,
             List<String> ultimasCancionesFavoritas) {
+        return descubrirContextual(
+                filtroExplicito,
+                semillas,
+                consultaUsuario,
+                artistaActual,
+                tituloActual,
+                artistasFavoritos,
+                ultimasCancionesFavoritas,
+                List.of()
+        );
+    }
+
+    public ResultadoDescubrimiento descubrirContextual(
+            Categoria filtroExplicito,
+            List<ArtistaSemilla> semillas,
+            String consultaUsuario,
+            String artistaActual,
+            String tituloActual,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas,
+            List<String> topCancionesEscuchadas) {
 
         boolean esBusqueda = consultaUsuario != null && !consultaUsuario.isBlank();
         if (esBusqueda) {
@@ -289,7 +310,8 @@ public class YouTubeDiscoveryService {
                     tituloActual == null ? "" : tituloActual,
                     estiloObjetivo,
                     artistasFavoritos,
-                    ultimasCancionesFavoritas
+                    ultimasCancionesFavoritas,
+                    topCancionesEscuchadas
             );
             for (GeminiCuratorService.SugerenciaIa sug : sugerenciasIa) {
                 String q = sug.artista() + " - " + sug.cancion() + " official";

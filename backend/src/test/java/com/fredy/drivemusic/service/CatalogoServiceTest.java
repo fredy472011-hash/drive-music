@@ -3,12 +3,15 @@ package com.fredy.drivemusic.service;
 import com.fredy.drivemusic.entity.TrackEntity;
 import com.fredy.drivemusic.model.Categoria;
 import com.fredy.drivemusic.model.EstadoRecomendacion;
+import com.fredy.drivemusic.model.TrackEscuchadaDto;
 import com.fredy.drivemusic.model.VotoRequest.TipoVoto;
 import com.fredy.drivemusic.repository.TrackRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -343,5 +346,70 @@ class CatalogoServiceTest {
         assertEquals("ia-1", top3.get(0).id());
         assertEquals("mj-sim", top3.get(1).id());
         assertEquals("miley-old", top3.get(2).id());
+    }
+
+    @Test
+    void escuchaAcumulaSegundosYReproduccionesPorUsuario() {
+        TrackEscuchadaDto primero = service.registrarEscucha("user-a", "p1", 60, false);
+        assertEquals(60L, primero.segundosEscuchados());
+        assertEquals(0, primero.reproducciones());
+
+        TrackEscuchadaDto segundo = service.registrarEscucha("user-a", "p1", 60, true);
+        assertEquals(120L, segundo.segundosEscuchados());
+        assertEquals(1, segundo.reproducciones());
+
+        service.registrarEscucha("user-b", "p2", 90, true);
+
+        EstadoRecomendacion estadoA = service.obtenerEstado("user-a", null, null);
+        assertEquals(2L, estadoA.minutosEscuchadosTotales());
+        assertEquals(1, estadoA.topEscuchadas().size());
+        assertEquals("p1", estadoA.topEscuchadas().get(0).id());
+        assertEquals(120L, estadoA.topEscuchadas().get(0).segundosEscuchados());
+        assertEquals(1, estadoA.topEscuchadas().get(0).reproducciones());
+
+        List<TrackEscuchadaDto> topB = service.obtenerTopEscuchadas("user-b");
+        assertEquals(1, topB.size());
+        assertEquals("p2", topB.get(0).id());
+        assertEquals(90L, topB.get(0).segundosEscuchados());
+        assertEquals(1, topB.get(0).reproducciones());
+
+        EstadoRecomendacion estadoB = service.obtenerEstado("user-b", null, null);
+        assertEquals(1L, estadoB.minutosEscuchadosTotales());
+    }
+
+    @Test
+    void escuchaRechazaValoresInvalidos() {
+        assertThrows(IllegalArgumentException.class, () -> service.registrarEscucha("user-val", "p1", 0, false));
+        assertThrows(IllegalArgumentException.class, () -> service.registrarEscucha("user-val", "p1", -15, true));
+
+        TrackEscuchadaDto capado = service.registrarEscucha("user-val", "p1", 600, true);
+        assertEquals(120L, capado.segundosEscuchados());
+        assertEquals(1, capado.reproducciones());
+    }
+
+    @Test
+    void tiempoEscuchadoPriorizaArtistaYGeneroSinAfectarLikesExactos() {
+        trackRepository.save(new TrackEntity("dl-1", "dl000000001", "Dua Lipa - Levitating", "Dua Lipa", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("dl-2", "dl000000002", "Dua Lipa - Don't Start Now", "Dua Lipa", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("dl-3", "dl000000003", "Dua Lipa - Houdini", "Dua Lipa", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("pop-other", "po000000001", "Katy Perry - Roar", "Katy Perry", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+
+        service.registrarEscucha("user-tiempo", "dl-1", 100, false);
+        service.registrarEscucha("user-tiempo", "dl-1", 100, false);
+        service.registrarEscucha("user-tiempo", "dl-1", 100, true);
+
+        EstadoRecomendacion estado = service.obtenerEstado("user-tiempo", null, null);
+
+        assertTrue(estado.artistasFavoritos().stream().anyMatch(a -> a.equalsIgnoreCase("Dua Lipa")));
+        assertEquals(Categoria.POP, estado.actual().categoria());
+        assertEquals("Dua Lipa", estado.actual().artista());
+        assertEquals("Dua Lipa", estado.cola().get(0).artista());
+        assertNotEquals("dl-1", estado.cola().get(0).id());
+
+        // La afinidad exacta basada en LIKEs/DISLIKEs no debe alterarse por el tiempo escuchado
+        for (Categoria c : Categoria.values()) {
+            assertEquals(0, estado.afinidad().get(c));
+        }
+        assertTrue(estado.favoritos().isEmpty());
     }
 }

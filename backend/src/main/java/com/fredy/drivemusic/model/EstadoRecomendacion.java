@@ -11,7 +11,9 @@ public record EstadoRecomendacion(
         List<String> artistasFavoritos,
         int totalCatalogo,
         boolean usaYoutubeApi,
-        boolean usaGeminiIa
+        boolean usaGeminiIa,
+        long minutosEscuchadosTotales,
+        List<TrackEscuchadaDto> topEscuchadas
 ) {
     public EstadoRecomendacion(
             Track actual,
@@ -20,7 +22,19 @@ public record EstadoRecomendacion(
             Map<Categoria, Integer> afinidad,
             List<String> artistasFavoritos,
             int totalCatalogo,
+            boolean usaYoutubeApi,
+            boolean usaGeminiIa) {
+        this(actual, cola, favoritos, afinidad, artistasFavoritos, totalCatalogo, usaYoutubeApi, usaGeminiIa, 0L, List.of());
+    }
+
+    public EstadoRecomendacion(
+            Track actual,
+            List<Track> cola,
+            List<Track> favoritos,
+            Map<Categoria, Integer> afinidad,
+            List<String> artistasFavoritos,
+            int totalCatalogo,
             boolean usaYoutubeApi) {
-        this(actual, cola, favoritos, afinidad, artistasFavoritos, totalCatalogo, usaYoutubeApi, false);
+        this(actual, cola, favoritos, afinidad, artistasFavoritos, totalCatalogo, usaYoutubeApi, false, 0L, List.of());
     }
 }

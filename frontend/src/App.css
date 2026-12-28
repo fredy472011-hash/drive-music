@@ -2438,3 +2438,69 @@ select {
     gap: 12px;
   }
 }
+
+/* MÁS ESCUCHADAS */
+.top-listened {
+  margin-top: 14px;
+}
+
+.top-listened-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.top-listened-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+
+.top-listened-item:hover {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: var(--border-strong);
+}
+
+.top-listened-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.top-listened-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-listened-artist {
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-listened-min {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--accent-text);
+  flex-shrink: 0;
+  white-space: nowrap;
+}

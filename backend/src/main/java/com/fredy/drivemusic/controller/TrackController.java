@@ -3,8 +3,10 @@ package com.fredy.drivemusic.controller;
 import com.fredy.drivemusic.model.AgregarTrackRequest;
 import com.fredy.drivemusic.model.Categoria;
 import com.fredy.drivemusic.model.DescubrirResponse;
+import com.fredy.drivemusic.model.EscuchaRequest;
 import com.fredy.drivemusic.model.EstadoRecomendacion;
 import com.fredy.drivemusic.model.Track;
+import com.fredy.drivemusic.model.TrackEscuchadaDto;
 import com.fredy.drivemusic.model.VotoRequest;
 import com.fredy.drivemusic.service.CatalogoService;
 import jakarta.validation.Valid;
@@ -73,6 +75,24 @@ public class TrackController {
                 categoria,
                 actualId
         );
+    }
+
+    @PostMapping("/{id}/escucha")
+    public TrackEscuchadaDto registrarEscucha(
+            Authentication authentication,
+            @PathVariable String id,
+            @Valid @RequestBody EscuchaRequest request) {
+        return catalogoService.registrarEscucha(
+                AuthController.resolverUsuarioId(authentication),
+                id,
+                request.segundos(),
+                request.completa()
+        );
+    }
+
+    @GetMapping("/top-escuchadas")
+    public List<TrackEscuchadaDto> topEscuchadas(Authentication authentication) {
+        return catalogoService.obtenerTopEscuchadas(AuthController.resolverUsuarioId(authentication));
     }
 
     @PostMapping

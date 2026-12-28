@@ -12,7 +12,10 @@ export default function TasteProfile({
   artistasFavoritos,
   temasSesion = 0,
   totalFavoritos = 0,
+  minutosEscuchadosTotales = 0,
+  topEscuchadas = [],
   onBuscarArtista,
+  onElegirCancion,
 }) {
   const valores = ITEMS.map((item) => Math.max(0, afinidad?.[item.id] ?? 0));
   const maxVal = Math.max(4, ...valores);
@@ -38,6 +41,12 @@ export default function TasteProfile({
           <span>{totalFavoritos} favoritos</span>
           <span>·</span>
           <span>{temasSesion} en esta sesión</span>
+          {minutosEscuchadosTotales > 0 ? (
+            <>
+              <span>·</span>
+              <span>{minutosEscuchadosTotales} min</span>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -76,6 +85,33 @@ export default function TasteProfile({
                 {art}
               </button>
             ))}
+          </div>
+        </div>
+      ) : null}
+
+      {topEscuchadas && topEscuchadas.length > 0 ? (
+        <div className="top-listened">
+          <div className="sidebar-section-title">Más escuchadas</div>
+          <div className="top-listened-list">
+            {topEscuchadas.slice(0, 3).map((item) => {
+              const segs = item.segundosEscuchados || 0;
+              const minTexto = segs < 60 ? '<1 min' : `${Math.max(1, Math.round(segs / 60))} min`;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="top-listened-item"
+                  onClick={() => onElegirCancion && onElegirCancion(item.id)}
+                  title={`Reproducir ${item.titulo}`}
+                >
+                  <span className="top-listened-meta">
+                    <span className="top-listened-title">{item.titulo}</span>
+                    <span className="top-listened-artist">{item.artista}</span>
+                  </span>
+                  <span className="top-listened-min">{minTexto}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       ) : null}

@@ -95,3 +95,18 @@ export async function sincronizarLikesYoutube(actualId) {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
+export async function registrarEscucha(trackId, segundos, completa = false) {
+  const res = await fetch(`${API_BASE}/api/tracks/${encodeURIComponent(trackId)}/escucha`, {
+    method: 'POST',
+    credentials: 'include',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      segundos: Math.max(1, Math.min(120, Math.round(segundos))),
+      completa: Boolean(completa),
+    }),
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
