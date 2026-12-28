@@ -110,6 +110,10 @@ public class CatalogoService {
                     OR LOWER(titulo) LIKE '%villancico%'
                     OR LOWER(titulo) LIKE '%santa claus%'
                     OR LOWER(titulo) LIKE '%first noel%'
+                    OR LOWER(titulo) LIKE '%frosty the snowman%'
+                    OR LOWER(titulo) LIKE '%do you hear what i hear%'
+                    OR LOWER(titulo) LIKE '%on stage%'
+                    OR LOWER(titulo) LIKE '%son of man%'
                     OR LOWER(titulo) LIKE '%greatest hits mix%'
                     OR LOWER(titulo) LIKE '%top 20 songs%'
                     OR LOWER(titulo) LIKE '%start studying now%'
@@ -323,6 +327,7 @@ public class CatalogoService {
 
         TrackEntity actualTrack = resolverTrackPorId(todos, actualId, bloqueados);
         List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones);
+        List<String> ultimasCancionesFav = extraerTitulosFavoritosRecientes(todos, interacciones, 10);
 
         boolean esBusqueda = consulta != null && !consulta.isBlank();
         Categoria filtroEfectivo = (!esBusqueda && filtro == null && actualTrack != null)
@@ -402,7 +407,8 @@ public class CatalogoService {
                     null,
                     actualTrack != null ? actualTrack.getArtista() : null,
                     actualTrack != null ? actualTrack.getTitulo() : null,
-                    artistasFavoritos
+                    artistasFavoritos,
+                    ultimasCancionesFav
             );
             fuente = resultado.fuente();
             Set<String> vistosEnLote = new HashSet<>();
@@ -878,6 +884,27 @@ public class CatalogoService {
         return resultado;
     }
 
+    private List<String> extraerTitulosFavoritosRecientes(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones,
+            int max) {
+        Map<String, TrackEntity> porId = new HashMap<>();
+        for (TrackEntity t : todos) {
+            porId.put(t.getId(), t);
+        }
+        List<String> lista = new ArrayList<>();
+        Set<String> vistos = new HashSet<>();
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() != TipoVoto.LIKE) continue;
+            if (!vistos.add(inter.getTrackId())) continue;
+            TrackEntity track = porId.get(inter.getTrackId());
+            if (track == null) continue;
+            lista.add(track.getArtista() + " - " + track.getTitulo());
+            if (lista.size() >= max) break;
+        }
+        return lista;
+    }
+
     private List<YouTubeDiscoveryService.ArtistaSemilla> extraerSemillasContextuales(
             List<TrackEntity> todos,
             List<InteraccionEntity> interacciones,
@@ -1001,7 +1028,7 @@ public class CatalogoService {
         int pesoReciente = bonoRecienteCat.getOrDefault(track.getCategoria(), 0);
         int pesoArtista = Math.min(afinidadArtista.getOrDefault(claveArtista, 0), 24) * 6;
         int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
-        int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 160 : 0;
+        int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 320 : 0;
         int variacionViva = aplicarVariacionViva ? ThreadLocalRandom.current().nextInt(0, 36) : 0;
         int penalizacionRotacion = rotarIds.contains(track.getId()) ? -950 : 0;
         int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;

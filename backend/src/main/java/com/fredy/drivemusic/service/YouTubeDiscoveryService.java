@@ -62,7 +62,9 @@ public class YouTubeDiscoveryService {
             "reaction", "tutorial", "karaoke", "type beat",
             "christmas", "xmas", "navidad", "villancico", "holiday",
             "santa claus", "kissing santa", "first noel", "first noël", "jingle bells", "silent night",
-            "fancam", "live @", "teaser", "trailer", "start studying", "fireplace"
+            "frosty the snowman", "do you hear what i hear",
+            "fancam", "live @", "on stage", "full concert", "award show", "rehearsal", "interview",
+            "teaser", "trailer", "start studying", "fireplace"
     );
 
     private static final List<String> ARTISTAS_URBANOS_CONOCIDOS = List.of(
@@ -251,6 +253,17 @@ public class YouTubeDiscoveryService {
             String artistaActual,
             String tituloActual,
             List<String> artistasFavoritos) {
+        return descubrirContextual(filtroExplicito, semillas, consultaUsuario, artistaActual, tituloActual, artistasFavoritos, List.of());
+    }
+
+    public ResultadoDescubrimiento descubrirContextual(
+            Categoria filtroExplicito,
+            List<ArtistaSemilla> semillas,
+            String consultaUsuario,
+            String artistaActual,
+            String tituloActual,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas) {
 
         boolean esBusqueda = consultaUsuario != null && !consultaUsuario.isBlank();
         if (esBusqueda) {
@@ -269,25 +282,29 @@ public class YouTubeDiscoveryService {
             estiloObjetivo = Categoria.POP;
         }
 
-        // 1. Si Gemini IA gratis está activa, suma curaduría fina para la canción en reproducción
+        // 1. Si Gemini IA gratis está activa, suma curaduría fina para la canción en reproducción + últimos 10 Me gusta
         if (iaActiva() && artistaActual != null && !artistaActual.isBlank()) {
             List<GeminiCuratorService.SugerenciaIa> sugerenciasIa = geminiCuratorService.curarParaCancionActual(
                     artistaActual,
                     tituloActual == null ? "" : tituloActual,
                     estiloObjetivo,
-                    artistasFavoritos
+                    artistasFavoritos,
+                    ultimasCancionesFavoritas
             );
             for (GeminiCuratorService.SugerenciaIa sug : sugerenciasIa) {
                 String q = sug.artista() + " - " + sug.cancion() + " official";
                 List<TrackEntity> hallados = buscarEnYouTubeInnerTube(
                         q,
                         estiloObjetivo,
-                        3,
+                        4,
                         "Gemini IA · " + limitarTexto(sug.motivo(), 34),
                         sug.artista()
                 );
                 for (TrackEntity h : hallados) {
                     if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), sug.artista())) {
+                        continue;
+                    }
+                    if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), sug.cancion())) {
                         continue;
                     }
                     if (youtubeIdsVistos.add(h.getYoutubeId())) {

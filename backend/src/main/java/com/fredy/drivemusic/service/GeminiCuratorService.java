@@ -85,6 +85,15 @@ public class GeminiCuratorService {
             String tituloActual,
             Categoria estiloObjetivo,
             List<String> artistasFavoritos) {
+        return curarParaCancionActual(artistaActual, tituloActual, estiloObjetivo, artistasFavoritos, List.of());
+    }
+
+    public List<SugerenciaIa> curarParaCancionActual(
+            String artistaActual,
+            String tituloActual,
+            Categoria estiloObjetivo,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas) {
         if (!iaActiva()) {
             return List.of();
         }
@@ -100,17 +109,24 @@ public class GeminiCuratorService {
 
         String favs = (artistasFavoritos == null || artistasFavoritos.isEmpty())
                 ? artistaBase
-                : String.join(", ", artistasFavoritos.stream().limit(5).toList());
+                : String.join(", ", artistasFavoritos.stream().limit(6).toList());
+
+        String cancionesFavTexto = (ultimasCancionesFavoritas == null || ultimasCancionesFavoritas.isEmpty())
+                ? artistaBase + " - " + tituloBase
+                : String.join("; ", ultimasCancionesFavoritas.stream().limit(10).toList());
 
         String prompt = """
-                Actuá como DJ y curador musical experto.
-                El usuario está escuchando "%s" de "%s" (estilo: %s).
-                Otros artistas que suele marcar con Me gusta: %s.
-                Sugerí exactamente 10 canciones oficiales reales que suenen MUY bien después de "%s":
+                Actuá como DJ y curador musical experto de una radio personalizada.
+                El usuario está escuchando AHORA: "%s" de "%s" (estilo: %s).
+                Artistas favoritos: %s.
+                Sus últimos Me gusta reales (su ADN musical exacto): %s.
+
+                Sugerí exactamente 10 canciones OFICIALES DE ESTUDIO reales que le van a encantar y mantengan la vibra de lo que está escuchando + sus últimos Me gusta:
                 - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s").
-                - Incluí 8 éxitos icónicos o muy afines en ritmo, época y onda a "%s" de "%s" (sin mezclar reggaetón/urbano con pop ochentoso, ni bandas sonoras infantiles, ni canciones en idiomas aleatorios ni relleno).
+                - Incluí 8 éxitos icónicos o joyas modernas muy afines en ritmo, energía, bajos/sintetizadores y onda (no sugieras canciones lentas viejas ni bandas sonoras infantiles ni idiomas aleatorios).
                 - Cada artista distinto (excepto los 2 de "%s").
-                - Prohibido temas navideños, compilados de 1 hora, karaoke o covers.
+                - Prohibido: temas en vivo ("live", "on stage"), navideños, compilados de 1 hora, karaoke o covers.
+                - Prohibido repetir exactamente cualquiera de las canciones de su lista de últimos Me gusta.
                 Respondé ÚNICAMENTE un arreglo JSON válido con este formato exacto:
                 [{"artista":"Nombre","cancion":"Título","motivo":"Razón corta en español (máx 34 caracteres)"}]
                 """.formatted(
@@ -118,11 +134,9 @@ public class GeminiCuratorService {
                 limpiarComillas(artistaBase),
                 descripcionEstilo(estiloObjetivo),
                 limpiarComillas(favs),
-                limpiarComillas(tituloBase),
+                limpiarComillas(cancionesFavTexto),
                 limpiarComillas(artistaBase),
                 limpiarComillas(tituloBase),
-                limpiarComillas(tituloBase),
-                limpiarComillas(artistaBase),
                 limpiarComillas(artistaBase)
         );
 
