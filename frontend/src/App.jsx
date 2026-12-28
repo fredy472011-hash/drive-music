@@ -78,6 +78,19 @@ function formatearTiempo(seg) {
   return `${min}:${s < 10 ? '0' : ''}${s}`;
 }
 
+function mezclarMetadataSinPisarActual(prev, data) {
+  return {
+    ...prev,
+    favoritos: data.favoritos,
+    afinidad: data.afinidad,
+    artistasFavoritos: data.artistasFavoritos,
+    totalCatalogo: data.totalCatalogo,
+    usaYoutubeApi: data.usaYoutubeApi,
+    minutosEscuchadosTotales: data.minutosEscuchadosTotales,
+    topEscuchadas: data.topEscuchadas,
+  };
+}
+
 export default function App() {
   const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos' | 'escuchadas'
   const [categoria, setCategoria] = useState('');
@@ -123,6 +136,7 @@ export default function App() {
   const ultimoAutoSkipTsRef = useRef(0);
   const autoDescubriendoRef = useRef(false);
   const escuchaAccRef = useRef({ trackId: null, segundos: 0 });
+  const seleccionSeqRef = useRef(0);
 
   useEffect(() => {
     estadoActualRef.current = estado.actual;
@@ -157,6 +171,7 @@ export default function App() {
   }, [aviso]);
 
   const cargarInicial = useCallback(async () => {
+    const seq = seleccionSeqRef.current;
     setCargando(true);
     setError('');
     try {
@@ -170,12 +185,21 @@ export default function App() {
           avatarUrl: '',
         })),
       ]);
-      setEstado((prev) => ({
-        ...estadoData,
-        actual: idPrevio && prev.actual?.id === idPrevio ? prev.actual : estadoData.actual,
-      }));
+      setEstado((prev) => {
+        if (seleccionSeqRef.current !== seq) {
+          return mezclarMetadataSinPisarActual(prev, estadoData);
+        }
+        return {
+          ...estadoData,
+          actual: idPrevio && prev.actual?.id === idPrevio ? prev.actual : estadoData.actual,
+        };
+      });
       setAuth(authData);
-      if (estadoData?.actual?.id && !ultimoContadoRef.current) {
+      if (
+        seleccionSeqRef.current === seq &&
+        estadoData?.actual?.id &&
+        !ultimoContadoRef.current
+      ) {
         ultimoContadoRef.current = estadoData.actual.id;
       }
     } catch (err) {
@@ -307,15 +331,21 @@ export default function App() {
     };
   }, [enviarEscuchaPendiente]);
 
-  const cargarEstado = useCallback(async (cat, actualId, conservarCola = false) => {
+  const cargarEstado = useCallback(async (cat, actualId, conservarCola = false, seqEsperado = null) => {
+    const seq = seqEsperado ?? seleccionSeqRef.current;
     setError('');
     try {
       const data = await obtenerEstado(cat, actualId);
-      setEstado((prev) => ({
-        ...data,
-        actual: actualId && prev.actual?.id === actualId ? prev.actual : data.actual,
-        cola: conservarCola && prev.cola && prev.cola.length > 0 ? prev.cola : data.cola,
-      }));
+      setEstado((prev) => {
+        if (seleccionSeqRef.current !== seq) {
+          return mezclarMetadataSinPisarActual(prev, data);
+        }
+        return {
+          ...data,
+          actual: actualId && prev.actual?.id === actualId ? prev.actual : data.actual,
+          cola: conservarCola && prev.cola && prev.cola.length > 0 ? prev.cola : data.cola,
+        };
+      });
       return data;
     } catch (err) {
       setError(err.message || 'No se pudo actualizar el catálogo');
@@ -347,28 +377,92 @@ export default function App() {
       setAviso('');
       try {
         const cambiaCancion = tipo === 'SKIP' || (tipo === 'DISLIKE' && targetId === estado.actual?.id);
-        const proximoElegido = cambiaCancion ? siguienteTrack : null;
+        let miSeq = seleccionSeqRef.current;
+        if (cambiaCancion) {
+          seleccionSeqRef.current += 1;
+          miSeq = seleccionSeqRef.current;
+        }
 
-        if (cambiaCancion && estado.actual?.id) {
-          setAutoPlay(true);
-          if (tipo === 'SKIP') {
-            setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
-          }
-          if (proximoElegido) {
-            setEstado((prev) => ({ ...prev, actual: proximoElegido }));
+        let proximoElegido = null;
+        if (cambiaCancion) {
+          if (tipo === 'DISLIKE') {
+            const artistaActualLower = estado.actual?.artista?.trim().toLowerCase();
+            proximoElegido =
+              candidatosSiguientes.find(
+                (t) =>
+                  t.id !== targetId &&
+                  t.artista?.trim().toLowerCase() !== artistaActualLower
+              ) || siguienteTrack;
+          } else {
+            proximoElegido = siguienteTrack;
           }
         }
 
+        if (cambiaCancion && estado.actual?.id) {
+          setAutoPlay(true);
+          setOffsetSiguiente(0);
+          if (tipo === 'SKIP') {
+            setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
+          }
+        }
+
+        if (tipo === 'DISLIKE') {
+          const artistaRechazado =
+            targetId === estado.actual?.id
+              ? estado.actual?.artista
+              : (estado.cola || []).find((t) => t.id === targetId)?.artista;
+          const artistaRechazadoLower = artistaRechazado?.trim().toLowerCase();
+
+          setEstado((prev) => {
+            const artistaEnFavs =
+              Boolean(artistaRechazadoLower) &&
+              (prev.favoritos || []).some(
+                (f) => f.artista?.trim().toLowerCase() === artistaRechazadoLower
+              );
+            const colaFiltrada = (prev.cola || []).filter((t) => {
+              if (t.id === targetId) return false;
+              if (
+                !artistaEnFavs &&
+                artistaRechazadoLower &&
+                t.artista?.trim().toLowerCase() === artistaRechazadoLower
+              ) {
+                return false;
+              }
+              return true;
+            });
+            return {
+              ...prev,
+              cola: colaFiltrada,
+              actual: cambiaCancion && proximoElegido ? proximoElegido : prev.actual,
+            };
+          });
+        } else if (cambiaCancion && proximoElegido) {
+          setEstado((prev) => ({ ...prev, actual: proximoElegido }));
+        }
+
+        if (cambiaCancion && proximoElegido?.youtubeId) {
+          playerRef.current?.playVideo(proximoElegido.youtubeId);
+          setProgreso({ current: 0, duration: 0 });
+        }
+
         const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
-        setEstado((prev) => ({
-          ...nuevoEstado,
-          actual: cambiaCancion
-            ? (proximoElegido || nuevoEstado.actual)
-            : (prev.actual || nuevoEstado.actual),
-        }));
-        setOffsetSiguiente(0);
+        setEstado((prev) => {
+          if (seleccionSeqRef.current !== miSeq) {
+            return mezclarMetadataSinPisarActual(prev, nuevoEstado);
+          }
+          return {
+            ...nuevoEstado,
+            actual: cambiaCancion
+              ? (proximoElegido || nuevoEstado.actual)
+              : (prev.actual || nuevoEstado.actual),
+          };
+        });
+        if (seleccionSeqRef.current === miSeq) {
+          setOffsetSiguiente(0);
+        }
 
         if (
+          seleccionSeqRef.current === miSeq &&
           (esFinDeCancion || cambiaCancion) &&
           nuevoEstado.cola.length < 18 &&
           !autoDescubriendoRef.current
@@ -377,10 +471,15 @@ export default function App() {
           descubrirVideos(categoria, '', (proximoElegido || nuevoEstado.actual)?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
-                setEstado((prev) => ({
-                  ...res.estado,
-                  actual: prev.actual || res.estado.actual,
-                }));
+                setEstado((prev) => {
+                  if (seleccionSeqRef.current !== miSeq) {
+                    return mezclarMetadataSinPisarActual(prev, res.estado);
+                  }
+                  return {
+                    ...res.estado,
+                    actual: prev.actual || res.estado.actual,
+                  };
+                });
               }
             })
             .catch(() => {})
@@ -394,7 +493,7 @@ export default function App() {
         setProcesandoVoto(false);
       }
     },
-    [estado.actual, procesandoVoto, categoria, siguienteTrack]
+    [estado.actual, estado.cola, procesandoVoto, categoria, siguienteTrack, candidatosSiguientes]
   );
 
   const manejarToggleLike = useCallback(
@@ -468,10 +567,27 @@ export default function App() {
   const manejarAnterior = useCallback(() => {
     if (historialIds.length === 0) return;
     const prevId = historialIds[historialIds.length - 1];
+    seleccionSeqRef.current += 1;
+    const miSeq = seleccionSeqRef.current;
+
+    const pool = [
+      ...(estado.cola || []),
+      ...(estado.favoritos || []),
+      ...(estado.topEscuchadas || []),
+    ].filter(Boolean);
+    const hallado = pool.find((t) => t.id === prevId);
+
     setHistorialIds((prev) => prev.slice(0, -1));
     setAutoPlay(true);
-    cargarEstado(categoria, prevId, false);
-  }, [historialIds, categoria, cargarEstado]);
+    setProgreso({ current: 0, duration: 0 });
+    if (hallado) {
+      setEstado((prev) => ({ ...prev, actual: hallado }));
+      if (hallado.youtubeId) {
+        playerRef.current?.playVideo(hallado.youtubeId);
+      }
+    }
+    cargarEstado(categoria, prevId, false, miSeq);
+  }, [historialIds, estado.cola, estado.favoritos, estado.topEscuchadas, categoria, cargarEstado]);
 
   const abrirReproductor = useCallback(() => {
     if (!estado.actual) return;
@@ -485,12 +601,16 @@ export default function App() {
 
   const elegirCancion = useCallback(
     (id) => {
+      seleccionSeqRef.current += 1;
+      const miSeq = seleccionSeqRef.current;
+
       const pool = [
+        siguienteTrack,
         ...(busquedaActiva?.resultados || []),
         ...(estado.cola || []),
         ...(estado.favoritos || []),
         ...(estado.topEscuchadas || []),
-      ];
+      ].filter(Boolean);
       const trackElegido = pool.find((t) => t.id === id);
 
       if (estado.actual?.id && estado.actual.id !== id) {
@@ -498,6 +618,12 @@ export default function App() {
       }
       setAutoPlay(true);
       setVerVideo(true);
+      setOffsetSiguiente(0);
+      setProgreso({ current: 0, duration: 0 });
+
+      if (trackElegido?.youtubeId) {
+        playerRef.current?.playVideo(trackElegido.youtubeId);
+      }
 
       if (trackElegido) {
         setEstado((prev) => ({ ...prev, actual: trackElegido }));
@@ -510,7 +636,8 @@ export default function App() {
       }
 
       // Refrescar la cola al cambiar de canción para que los 12 cuadros reflejen 100% el nuevo estilo y artista
-      cargarEstado(categoria, id, false).then((data) => {
+      cargarEstado(categoria, id, false, miSeq).then((data) => {
+        if (seleccionSeqRef.current !== miSeq) return;
         const catElegida = trackElegido?.categoria || data?.actual?.categoria;
         if (!catElegida || autoDescubriendoRef.current) return;
         const delMismoEstilo = (data?.cola || []).filter(
@@ -521,10 +648,15 @@ export default function App() {
           descubrirVideos(categoria || catElegida, '', id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
-                setEstado((prev) => ({
-                  ...res.estado,
-                  actual: prev.actual || res.estado.actual,
-                }));
+                setEstado((prev) => {
+                  if (seleccionSeqRef.current !== miSeq) {
+                    return mezclarMetadataSinPisarActual(prev, res.estado);
+                  }
+                  return {
+                    ...res.estado,
+                    actual: prev.actual || res.estado.actual,
+                  };
+                });
               }
             })
             .catch(() => {})
@@ -534,7 +666,16 @@ export default function App() {
         }
       });
     },
-    [busquedaActiva, estado.cola, estado.favoritos, estado.topEscuchadas, estado.actual, categoria, cargarEstado]
+    [
+      siguienteTrack,
+      busquedaActiva,
+      estado.cola,
+      estado.favoritos,
+      estado.topEscuchadas,
+      estado.actual,
+      categoria,
+      cargarEstado,
+    ]
   );
 
   function cambiarCategoria(nuevaCat) {

@@ -111,6 +111,25 @@ public class GeminiCuratorService {
             List<String> artistasFavoritos,
             List<String> ultimasCancionesFavoritas,
             List<String> topCancionesEscuchadas) {
+        return curarParaCancionActual(
+                artistaActual,
+                tituloActual,
+                estiloObjetivo,
+                artistasFavoritos,
+                ultimasCancionesFavoritas,
+                topCancionesEscuchadas,
+                List.of()
+        );
+    }
+
+    public List<SugerenciaIa> curarParaCancionActual(
+            String artistaActual,
+            String tituloActual,
+            Categoria estiloObjetivo,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas,
+            List<String> topCancionesEscuchadas,
+            List<String> evitarCancionesYArtistas) {
         if (!iaActiva()) {
             return List.of();
         }
@@ -125,8 +144,15 @@ public class GeminiCuratorService {
                 ? ""
                 : ":" + Integer.toHexString(topEscuchadasTexto.hashCode());
 
+        String evitarTexto = (evitarCancionesYArtistas == null || evitarCancionesYArtistas.isEmpty())
+                ? ""
+                : String.join("; ", evitarCancionesYArtistas.stream().limit(10).toList());
+        String evitarCacheSuffix = evitarTexto.isEmpty()
+                ? ""
+                : ":no:" + Integer.toHexString(evitarTexto.hashCode());
+
         String cacheKey = "rec:" + artistaBase.toLowerCase(Locale.ROOT) + ":"
-                + tituloBase.toLowerCase(Locale.ROOT) + ":" + estiloObjetivo + topCacheSuffix;
+                + tituloBase.toLowerCase(Locale.ROOT) + ":" + estiloObjetivo + topCacheSuffix + evitarCacheSuffix;
         List<SugerenciaIa> enCache = leerCache(cacheKey);
         if (enCache != null) {
             return enCache;
@@ -144,6 +170,12 @@ public class GeminiCuratorService {
                 ? ""
                 : "\nCanciones que MÁS MINUTOS escucha (preferencia real de escucha): " + limpiarComillas(topEscuchadasTexto) + ".";
 
+        String estiloDesc = descripcionEstilo(estiloObjetivo);
+        String lineaEvitar = evitarTexto.isEmpty()
+                ? ""
+                : "\n                - PROHIBIDO sugerir canciones de estos artistas o temas que el usuario marcó como \"No es lo mío\", ni canciones muy parecidas a esos temas rechazados: "
+                        + limpiarComillas(evitarTexto) + ".";
+
         String prompt = """
                 Actuá como DJ y curador musical experto de una radio personalizada.
                 El usuario está escuchando AHORA: "%s" de "%s" (estilo: %s).
@@ -151,23 +183,26 @@ public class GeminiCuratorService {
                 Sus últimos Me gusta reales (su ADN musical exacto): %s.%s
 
                 Sugerí exactamente 10 canciones OFICIALES DE ESTUDIO reales que le van a encantar y mantengan la vibra de lo que está escuchando + sus últimos Me gusta:
+                - TODAS las 10 canciones DEBEN pertenecer estrictamente al género/estilo actual (%s). No mezcles canciones de otros géneros aunque figuren en sus Me gusta históricos.
                 - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s").
                 - Incluí 8 éxitos icónicos o joyas modernas muy afines en ritmo, energía, bajos/sintetizadores y onda (no sugieras canciones lentas viejas ni bandas sonoras infantiles ni idiomas aleatorios).
                 - Cada artista distinto (excepto los 2 de "%s").
                 - Prohibido: temas en vivo ("live", "on stage"), navideños, compilados de 1 hora, karaoke o covers.
-                - Prohibido repetir exactamente cualquiera de las canciones de su lista de últimos Me gusta.
+                - Prohibido repetir exactamente cualquiera de las canciones de su lista de últimos Me gusta.%s
                 Respondé ÚNICAMENTE un arreglo JSON válido con este formato exacto:
                 [{"artista":"Nombre","cancion":"Título","motivo":"Razón corta en español (máx 34 caracteres)"}]
                 """.formatted(
                 limpiarComillas(tituloBase),
                 limpiarComillas(artistaBase),
-                descripcionEstilo(estiloObjetivo),
+                estiloDesc,
                 limpiarComillas(favs),
                 limpiarComillas(cancionesFavTexto),
                 lineaTopEscuchadas,
+                estiloDesc,
                 limpiarComillas(artistaBase),
                 limpiarComillas(tituloBase),
-                limpiarComillas(artistaBase)
+                limpiarComillas(artistaBase),
+                lineaEvitar
         );
 
         List<SugerenciaIa> resultado = consultarGemini(prompt);

@@ -79,7 +79,26 @@ public class YouTubeDiscoveryService {
             "michael jackson", "the weeknd", "dua lipa", "bruno mars", "lady gaga",
             "rihanna", "taylor swift", "justin timberlake", "ariana grande", "kehlani",
             "miguel", "sza", "frank ocean", "doja cat", "billie eilish", "coldplay",
-            "maroon 5", "shakira", "adele", "ed sheeran", "post malone", "khalid", "ella mai"
+            "maroon 5", "shakira", "adele", "ed sheeran", "post malone", "khalid", "ella mai",
+            "britney spears", "madonna", "george michael", "prince", "janet jackson",
+            "whitney houston", "eurythmics", "annie lennox", "cyndi lauper", "lionel richie",
+            "phil collins", "a-ha", "depeche mode", "new order", "pet shop boys",
+            "modern talking", "abril", "katy perry", "justin bieber", "selena gomez",
+            "miley cyrus", "harry styles", "charlie puth", "shawn mendes", "camila cabello",
+            "purple disco machine", "silk sonic", "earth, wind", "kool & the gang",
+            "bee gees", "abba", "queen", "david guetta", "calvin harris", "avicii", "daft punk"
+    );
+
+    private static final List<String> ARTISTAS_SYNTH_CONOCIDOS = List.of(
+            "kavinsky", "the midnight", "timecop1983", "fm-84", "gunship", "carpenter brut",
+            "perturbator", "lazerhawk", "miami nights 1984", "home", "com truise",
+            "trevor something", "mareux", "mr.kitty", "pastel ghost"
+    );
+
+    private static final List<String> ARTISTAS_PHONK_CONOCIDOS = List.of(
+            "kordhell", "dvrst", "interworld", "hensonn", "kslv", "shadxwbxrn", "moondeity",
+            "dxrk", "kaito shoma", "playaphonk", "pharmacist", "freddie dredd", "kute",
+            "raizhell", "zxcursed", "ploua", "obilivion"
     );
 
     private static final Pattern VIDEO_RENDERER_SPLIT = Pattern.compile("\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\"");
@@ -142,23 +161,15 @@ public class YouTubeDiscoveryService {
      * Detecta el género musical real combinando diccionario de artistas, palabras clave y catálogo de Deezer.
      */
     public Categoria detectarCategoria(String artista, String titulo, Categoria sugerida) {
+        Categoria clara = detectarCategoriaClara(artista, titulo, sugerida);
+        if (clara != null) {
+            return clara;
+        }
         if (sugerida != null) {
             return sugerida;
         }
-        String normArtista = normalizarBusqueda(artista);
+
         String texto = normalizarBusqueda((artista == null ? "" : artista) + " " + (titulo == null ? "" : titulo));
-
-        for (String urb : ARTISTAS_URBANOS_CONOCIDOS) {
-            if (normArtista.contains(urb) || texto.startsWith(urb + " ")) {
-                return Categoria.MIX_URBANO;
-            }
-        }
-        for (String pop : ARTISTAS_POP_CONOCIDOS) {
-            if (normArtista.contains(pop) || texto.startsWith(pop + " ")) {
-                return Categoria.POP;
-            }
-        }
-
         Categoria porPalabras = detectarCategoriaPorPalabras(texto);
         if (porPalabras == Categoria.DARK_PHONK || porPalabras == Categoria.PHONK_HOUSE
                 || porPalabras == Categoria.DRIFT_PHONK || porPalabras == Categoria.SYNTH_PHONK) {
@@ -171,6 +182,55 @@ public class YouTubeDiscoveryService {
         }
 
         return porPalabras != null ? porPalabras : Categoria.POP;
+    }
+
+    static Categoria detectarCategoriaClara(String artista, String titulo, Categoria sugerida) {
+        String normArtista = normalizarBusqueda(artista);
+        String normTitulo = normalizarBusqueda(titulo);
+        String texto = normalizarBusqueda((artista == null ? "" : artista) + " " + (titulo == null ? "" : titulo));
+
+        if (coincideListaArtistas(normArtista, normTitulo, ARTISTAS_URBANOS_CONOCIDOS)) {
+            return Categoria.MIX_URBANO;
+        }
+        if (coincideListaArtistas(normArtista, normTitulo, ARTISTAS_SYNTH_CONOCIDOS)) {
+            return Categoria.SYNTH_PHONK;
+        }
+        if (coincideListaArtistas(normArtista, normTitulo, ARTISTAS_POP_CONOCIDOS)) {
+            return Categoria.POP;
+        }
+        if (coincideListaArtistas(normArtista, normTitulo, ARTISTAS_PHONK_CONOCIDOS)) {
+            if (sugerida == Categoria.DRIFT_PHONK
+                    || sugerida == Categoria.PHONK_HOUSE
+                    || sugerida == Categoria.DARK_PHONK) {
+                return sugerida;
+            }
+            return Categoria.DRIFT_PHONK;
+        }
+
+        if (texto.contains("dark phonk")) return Categoria.DARK_PHONK;
+        if (texto.contains("phonk house")) return Categoria.PHONK_HOUSE;
+        if (texto.contains("drift phonk")) return Categoria.DRIFT_PHONK;
+        if (texto.contains("synthwave") || texto.contains("retrowave")) return Categoria.SYNTH_PHONK;
+        if (texto.contains("reggaeton")) return Categoria.MIX_URBANO;
+
+        return null;
+    }
+
+    private static boolean coincideListaArtistas(String normArtista, String normTitulo, List<String> artistas) {
+        for (String entry : artistas) {
+            String normEntry = normalizarBusqueda(entry);
+            if (normEntry.isEmpty()) continue;
+            if (!normArtista.isEmpty()
+                    && (normArtista.equals(normEntry)
+                    || (" " + normArtista + " ").contains(" " + normEntry + " "))) {
+                return true;
+            }
+            if (!normTitulo.isEmpty()
+                    && (normTitulo.equals(normEntry) || normTitulo.startsWith(normEntry + " "))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static Categoria detectarCategoriaPorPalabras(String texto) {
@@ -285,6 +345,29 @@ public class YouTubeDiscoveryService {
             List<String> artistasFavoritos,
             List<String> ultimasCancionesFavoritas,
             List<String> topCancionesEscuchadas) {
+        return descubrirContextual(
+                filtroExplicito,
+                semillas,
+                consultaUsuario,
+                artistaActual,
+                tituloActual,
+                artistasFavoritos,
+                ultimasCancionesFavoritas,
+                topCancionesEscuchadas,
+                List.of()
+        );
+    }
+
+    public ResultadoDescubrimiento descubrirContextual(
+            Categoria filtroExplicito,
+            List<ArtistaSemilla> semillas,
+            String consultaUsuario,
+            String artistaActual,
+            String tituloActual,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas,
+            List<String> topCancionesEscuchadas,
+            List<String> cancionesYArtistasEvitar) {
 
         boolean esBusqueda = consultaUsuario != null && !consultaUsuario.isBlank();
         if (esBusqueda) {
@@ -303,6 +386,17 @@ public class YouTubeDiscoveryService {
             estiloObjetivo = Categoria.POP;
         }
 
+        Set<String> clavesEvitar = new LinkedHashSet<>();
+        if (cancionesYArtistasEvitar != null) {
+            for (String item : cancionesYArtistasEvitar) {
+                if (item == null || item.isBlank()) continue;
+                String[] partes = item.split(" - ", 2);
+                String art = partes.length == 2 ? partes[0] : "";
+                String tit = partes.length == 2 ? partes[1] : item;
+                clavesEvitar.add(claveCancionNormalizada(art, tit));
+            }
+        }
+
         // 1. Si Gemini IA gratis está activa, suma curaduría fina para la canción en reproducción + últimos 10 Me gusta
         if (iaActiva() && artistaActual != null && !artistaActual.isBlank()) {
             List<GeminiCuratorService.SugerenciaIa> sugerenciasIa = geminiCuratorService.curarParaCancionActual(
@@ -311,9 +405,13 @@ public class YouTubeDiscoveryService {
                     estiloObjetivo,
                     artistasFavoritos,
                     ultimasCancionesFavoritas,
-                    topCancionesEscuchadas
+                    topCancionesEscuchadas,
+                    cancionesYArtistasEvitar
             );
             for (GeminiCuratorService.SugerenciaIa sug : sugerenciasIa) {
+                if (clavesEvitar.contains(claveCancionNormalizada(sug.artista(), sug.cancion()))) {
+                    continue;
+                }
                 String q = sug.artista() + " - " + sug.cancion() + " official";
                 List<TrackEntity> hallados = buscarEnYouTubeInnerTube(
                         q,
@@ -323,6 +421,12 @@ public class YouTubeDiscoveryService {
                         sug.artista()
                 );
                 for (TrackEntity h : hallados) {
+                    if (h.getCategoria() != estiloObjetivo) {
+                        continue;
+                    }
+                    if (clavesEvitar.contains(claveCancionNormalizada(h.getArtista(), h.getTitulo()))) {
+                        continue;
+                    }
                     if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), sug.artista())) {
                         continue;
                     }
@@ -786,13 +890,16 @@ public class YouTubeDiscoveryService {
                     ? artistaForzado.trim()
                     : extraerArtistaDeTitulo(titulo, canal);
 
+            Categoria catDetectada = detectarCategoriaClara(artista, titulo, objetivo);
+            Categoria catFinal = catDetectada != null ? catDetectada : (objetivo != null ? objetivo : Categoria.POP);
+
             resultados.add(new TrackEntity(
                     "yt-" + UUID.randomUUID().toString().substring(0, 8),
                     videoId,
                     limitarTextoStatic(titulo, 200),
                     limitarTextoStatic(artista, 100),
                     limitarTextoStatic(canal, 100),
-                    objetivo != null ? objetivo : Categoria.POP,
+                    catFinal,
                     limitarTextoStatic(etiqueta == null ? "Recomendado" : etiqueta, 48),
                     14,
                     "YOUTUBE_API"
@@ -826,6 +933,46 @@ public class YouTubeDiscoveryService {
         if (significativos == 0) return true;
         if (significativos <= 2) return hallados == significativos;
         return hallados >= Math.ceil(significativos * 0.7);
+    }
+
+    public static String claveCancionNormalizada(String artista, String titulo) {
+        String artBase = limpiarNombreCanalOArtista(artista == null ? "" : artista);
+        String artPrincipal = artBase.replaceAll("(?i)(\\s*,|\\s+feat\\.?\\b|\\s+ft\\.?\\b|\\s+x\\s+|\\s*&|\\s+/\\s+).*$", "").trim();
+        if (artPrincipal.isEmpty()) {
+            artPrincipal = artBase;
+        }
+        String normArtista = normalizarBusqueda(artPrincipal);
+        if (normArtista.isEmpty()) {
+            normArtista = "varios";
+        }
+
+        String sinTildes = Normalizer.normalize(titulo == null ? "" : titulo, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+        String limpio = sinTildes
+                .replaceAll("(?i)[\\(\\[]\\s*(?:official[^\\)\\]]*|video\\s+oficial|audio\\s+oficial|lyric[^\\)\\]]*|lyrics|letra|clean(?:\\s+version)?|explicit(?:\\s+version)?|remaster(?:ed)?[^\\)\\]]*|hd|hq|4k|legendado[^\\)\\]]*|sub(?:titulado|\\.?\\s*espanol)?[^\\)\\]]*|visualizer|feat\\.?\\s+[^\\)\\]]*|ft\\.?\\s+[^\\)\\]]*|with\\s+[^\\)\\]]*)\\s*[\\)\\]]", " ")
+                .replaceAll("(?i)\\s+(?:feat\\.?|ft\\.?)\\s+.+$", "")
+                .replaceAll("(?i)\\s+(?:official\\s+music\\s+video|official\\s+hd\\s+video|official\\s+video|official\\s+audio|video\\s+oficial|lyric\\s+video|lyrics)\\s*$", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        int sepIdx = limpio.indexOf(" - ");
+        if (sepIdx > 0) {
+            String prefijo = normalizarBusqueda(limpio.substring(0, sepIdx));
+            if (!"varios".equals(normArtista)
+                    && (prefijo.equals(normArtista) || prefijo.startsWith(normArtista + " "))) {
+                limpio = limpio.substring(sepIdx + 3).trim();
+            }
+        }
+
+        String normTitulo = normalizarBusqueda(limpio);
+        if (!"varios".equals(normArtista) && normTitulo.startsWith(normArtista + " ")) {
+            String sinPrefijo = normTitulo.substring(normArtista.length() + 1).trim();
+            if (!sinPrefijo.isEmpty()) {
+                normTitulo = sinPrefijo;
+            }
+        }
+
+        return normArtista + "::" + normTitulo;
     }
 
     public static String normalizarBusqueda(String texto) {
@@ -990,13 +1137,16 @@ public class YouTubeDiscoveryService {
                         ? artistaForzado.trim()
                         : extraerArtistaDeTitulo(titulo, canal);
 
+                Categoria catDetectada = detectarCategoriaClara(artista, titulo, objetivo);
+                Categoria catFinal = catDetectada != null ? catDetectada : objetivo;
+
                 lista.add(new TrackEntity(
                         "yt-" + UUID.randomUUID().toString().substring(0, 8),
                         item.id().videoId(),
                         limitarTexto(titulo, 200),
                         limitarTexto(artista, 100),
                         limitarTexto(canal, 100),
-                        objetivo,
+                        catFinal,
                         limitarTexto(etiqueta, 48),
                         14,
                         "YOUTUBE_API"

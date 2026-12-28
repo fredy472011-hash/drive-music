@@ -105,6 +105,8 @@ public class CatalogoService {
         ejecutarSqlSeguro("ALTER TABLE tracks DROP CONSTRAINT IF EXISTS tracks_categoria_check");
         ejecutarSqlSeguro("ALTER TABLE interacciones DROP CONSTRAINT IF EXISTS interacciones_tipo_check");
         ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%kehlani%' OR LOWER(artista) LIKE '%miguel%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%') AND categoria = 'DRIFT_PHONK'");
+        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%britney spears%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%' OR LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%madonna%' OR LOWER(artista) LIKE '%george michael%' OR LOWER(artista) LIKE '%bruno mars%' OR LOWER(artista) LIKE '%silk sonic%' OR LOWER(artista) LIKE '%purple disco machine%' OR LOWER(artista) LIKE '%eurythmics%' OR LOWER(artista) LIKE '%janet jackson%' OR LOWER(artista) LIKE '%cyndi lauper%' OR LOWER(artista) LIKE '%prince%' OR LOWER(artista) LIKE '%daft punk%') AND categoria IN ('MIX_URBANO', 'DRIFT_PHONK')");
+        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'SYNTH_PHONK' WHERE (LOWER(artista) LIKE '%kavinsky%' OR LOWER(artista) LIKE '%the midnight%') AND categoria IN ('MIX_URBANO', 'DRIFT_PHONK')");
         ejecutarSqlSeguro("UPDATE tracks SET categoria = 'MIX_URBANO' WHERE (LOWER(artista) LIKE '%bad bunny%' OR LOWER(artista) LIKE '%50 cent%' OR LOWER(artista) LIKE '%akon%' OR LOWER(artista) LIKE '%karol g%' OR LOWER(artista) LIKE '%feid%' OR LOWER(artista) LIKE '%young miko%' OR LOWER(artista) LIKE '%rauw alejandro%' OR LOWER(artista) LIKE '%j balvin%' OR LOWER(artista) LIKE '%maluma%' OR LOWER(artista) LIKE '%ozuna%' OR LOWER(artista) LIKE '%myke towers%' OR LOWER(artista) LIKE '%quevedo%' OR LOWER(artista) LIKE '%bizarrap%' OR LOWER(artista) LIKE '%duki%' OR LOWER(artista) LIKE '%peso pluma%' OR LOWER(artista) LIKE '%anuel%' OR LOWER(artista) LIKE '%daddy yankee%' OR LOWER(artista) LIKE '%don omar%' OR LOWER(artista) LIKE '%nicky jam%' OR LOWER(artista) LIKE '%arcangel%' OR LOWER(titulo) LIKE '%classy 101%' OR LOWER(titulo) LIKE '%rauw alejandro%') AND categoria IN ('POP', 'DRIFT_PHONK', 'PHONK_HOUSE')");
         // Limpieza segura de ruido (temas navideños, mixes de 1 hora y streams RSS que entraron por error y NO tienen Me gusta)
         ejecutarSqlSeguro("""
@@ -141,15 +143,12 @@ public class CatalogoService {
 
     @Transactional(readOnly = true)
     public List<Track> listar(String usuarioId, Categoria filtro) {
-        Set<String> bloqueados = new HashSet<>();
-        for (InteraccionEntity inter : interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(usuarioId)) {
-            if (inter.getTipo() == TipoVoto.DISLIKE) {
-                bloqueados.add(inter.getTrackId());
-            }
-        }
+        List<TrackEntity> todos = trackRepository.findAll();
+        List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(usuarioId);
+        InteraccionesUsuarioResumen resumen = resumirInteracciones(todos, interacciones);
 
-        return trackRepository.findAll().stream()
-                .filter(t -> !bloqueados.contains(t.getId()))
+        return todos.stream()
+                .filter(t -> !estaBloqueado(t, resumen.bloqueadosIds(), resumen.clavesCancionesBloqueadas()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
                 .map(this::toDto)
                 .toList();
@@ -176,15 +175,18 @@ public class CatalogoService {
 
     @Transactional(readOnly = true)
     public List<TrackEscuchadaDto> obtenerTopEscuchadas(String usuarioId) {
-        Set<String> bloqueados = new HashSet<>();
-        for (InteraccionEntity inter : interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(usuarioId)) {
-            if (inter.getTipo() == TipoVoto.DISLIKE) {
-                bloqueados.add(inter.getTrackId());
-            }
-        }
-        Map<String, TrackEntity> tracksPorId = mapearTracksPorId(trackRepository.findAll());
+        List<TrackEntity> todos = trackRepository.findAll();
+        List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(usuarioId);
+        InteraccionesUsuarioResumen resumen = resumirInteracciones(todos, interacciones);
+        Map<String, TrackEntity> tracksPorId = mapearTracksPorId(todos);
         List<TiempoEscuchaEntity> tiempos = tiempoEscuchaRepository.findByUsuarioIdOrderBySegundosEscuchadosDesc(usuarioId);
-        return construirTopEscuchadas(tiempos, tracksPorId, bloqueados, 10);
+        return construirTopEscuchadas(
+                tiempos,
+                tracksPorId,
+                resumen.bloqueadosIds(),
+                resumen.clavesCancionesBloqueadas(),
+                10
+        );
     }
 
     @Transactional
@@ -357,28 +359,42 @@ public class CatalogoService {
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
         List<TiempoEscuchaEntity> tiempos = tiempoEscuchaRepository.findByUsuarioIdOrderBySegundosEscuchadosDesc(perfil.getId());
 
-        Set<String> bloqueados = new HashSet<>();
-        for (InteraccionEntity inter : interacciones) {
-            if (inter.getTipo() == TipoVoto.DISLIKE) {
-                bloqueados.add(inter.getTrackId());
-            }
-        }
+        InteraccionesUsuarioResumen resumen = resumirInteracciones(todos, interacciones);
+        Set<String> bloqueados = resumen.bloqueadosIds();
+        Set<String> clavesCancionesBloqueadas = resumen.clavesCancionesBloqueadas();
 
-        TrackEntity actualTrack = resolverTrackPorId(todos, actualId, bloqueados);
-        List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones, tiempos);
-        List<String> ultimasCancionesFav = extraerTitulosFavoritosRecientes(todos, interacciones, 10);
-        List<String> topCancionesEscuchadas = extraerTopCancionesEscuchadasTexto(todos, tiempos, bloqueados, 5);
+        Map<String, TrackEntity> tracksPorId = mapearTracksPorId(todos);
+        Map<String, Long> segundosPorArtista = calcularSegundosPorArtista(tiempos, tracksPorId, bloqueados, clavesCancionesBloqueadas);
+        Set<String> artistasRechazadosNetos = calcularArtistasRechazadosNetos(
+                resumen.dislikesPorArtista(),
+                resumen.likesPorArtista(),
+                segundosPorArtista
+        );
 
+        TrackEntity actualTrack = resolverTrackPorId(todos, actualId, bloqueados, clavesCancionesBloqueadas);
         boolean esBusqueda = consulta != null && !consulta.isBlank();
         Categoria filtroEfectivo = (!esBusqueda && filtro == null && actualTrack != null)
                 ? actualTrack.getCategoria()
                 : filtro;
+
+        List<String> artistasFavoritos = extraerArtistasFavoritos(
+                todos, interacciones, tiempos, clavesCancionesBloqueadas, artistasRechazadosNetos
+        );
+        List<String> ultimasCancionesFav = extraerTitulosFavoritosRecientes(
+                todos, interacciones, bloqueados, clavesCancionesBloqueadas, artistasRechazadosNetos, filtroEfectivo, 10
+        );
+        List<String> topCancionesEscuchadas = extraerTopCancionesEscuchadasTexto(
+                todos, tiempos, bloqueados, clavesCancionesBloqueadas, filtroEfectivo, 5
+        );
+        List<String> evitarParaIa = extraerEvitarParaIa(todos, interacciones, 10);
 
         List<YouTubeDiscoveryService.ArtistaSemilla> semillas = extraerSemillasContextuales(
                 todos,
                 interacciones,
                 tiempos,
                 bloqueados,
+                clavesCancionesBloqueadas,
+                artistasRechazadosNetos,
                 actualTrack,
                 filtroEfectivo
         );
@@ -397,7 +413,7 @@ public class CatalogoService {
 
             // 1. Coincidencias reales ya existentes en la base de datos local (tipo ILIKE normalizado sin tildes)
             for (TrackEntity t : todos) {
-                if (bloqueados.contains(t.getId())) continue;
+                if (estaBloqueado(t, bloqueados, clavesCancionesBloqueadas)) continue;
                 if (filtro != null && t.getCategoria() != filtro) continue;
                 if (YouTubeDiscoveryService.coincideConBusqueda(t.getTitulo(), t.getArtista(), t.getCanal(), terminoLimpio)) {
                     if (youtubeIdsIncluidos.add(t.getYoutubeId())) {
@@ -420,9 +436,11 @@ public class CatalogoService {
                     : resultado.fuente();
 
             for (TrackEntity candidato : resultado.candidatos()) {
+                if (estaBloqueado(candidato, bloqueados, clavesCancionesBloqueadas)) continue;
                 TrackEntity existente = trackRepository.findByYoutubeId(candidato.getYoutubeId()).orElse(null);
                 if (existente != null) {
-                    if (!bloqueados.contains(existente.getId()) && youtubeIdsIncluidos.add(existente.getYoutubeId())) {
+                    if (!estaBloqueado(existente, bloqueados, clavesCancionesBloqueadas)
+                            && youtubeIdsIncluidos.add(existente.getYoutubeId())) {
                         candidatosCombinados.add(existente);
                     }
                 } else if (youtubeIdsIncluidos.add(candidato.getYoutubeId())) {
@@ -451,11 +469,15 @@ public class CatalogoService {
                     actualTrack != null ? actualTrack.getTitulo() : null,
                     artistasFavoritos,
                     ultimasCancionesFav,
-                    topCancionesEscuchadas
+                    topCancionesEscuchadas,
+                    evitarParaIa
             );
             fuente = resultado.fuente();
             Set<String> vistosEnLote = new HashSet<>();
             for (TrackEntity candidato : resultado.candidatos()) {
+                if (estaBloqueado(candidato, bloqueados, clavesCancionesBloqueadas)) {
+                    continue;
+                }
                 if (vistosEnLote.add(candidato.getYoutubeId())
                         && !trackRepository.existsByYoutubeId(candidato.getYoutubeId())) {
                     TrackEntity guardado = trackRepository.save(candidato);
@@ -506,11 +528,15 @@ public class CatalogoService {
         return score + track.getPuntajeBase();
     }
 
-    private TrackEntity resolverTrackPorId(List<TrackEntity> todos, String id, Set<String> bloqueados) {
-        if (id == null || id.isBlank() || bloqueados.contains(id)) return null;
+    private TrackEntity resolverTrackPorId(
+            List<TrackEntity> todos,
+            String id,
+            Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas) {
+        if (id == null || id.isBlank()) return null;
         for (TrackEntity t : todos) {
             if (t.getId().equals(id)) {
-                return t;
+                return estaBloqueado(t, bloqueados, clavesCancionesBloqueadas) ? null : t;
             }
         }
         return null;
@@ -563,22 +589,13 @@ public class CatalogoService {
             Set<String> rotarIds) {
 
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
-        Set<String> bloqueados = new HashSet<>();
-        Set<String> vistos = new HashSet<>();
-        Set<String> favoritosIds = new LinkedHashSet<>();
-
-        for (InteraccionEntity inter : interacciones) {
-            switch (inter.getTipo()) {
-                case DISLIKE -> bloqueados.add(inter.getTrackId());
-                case LIKE -> favoritosIds.add(inter.getTrackId());
-                case SKIP -> vistos.add(inter.getTrackId());
-                case UNLIKE -> {
-                    // No se persisten filas UNLIKE; se eliminan las filas LIKE existentes
-                }
-            }
-        }
-
         List<TrackEntity> todos = trackRepository.findAll();
+        InteraccionesUsuarioResumen resumen = resumirInteracciones(todos, interacciones);
+        Set<String> bloqueados = resumen.bloqueadosIds();
+        Set<String> clavesCancionesBloqueadas = resumen.clavesCancionesBloqueadas();
+        Set<String> vistos = resumen.vistosIds();
+        Set<String> favoritosIds = resumen.favoritosIds();
+
         sincronizarAfinidadExacta(perfil, todos, favoritosIds, bloqueados);
 
         List<TiempoEscuchaEntity> tiempos = tiempoEscuchaRepository.findByUsuarioIdOrderBySegundosEscuchadosDesc(perfil.getId());
@@ -590,9 +607,8 @@ public class CatalogoService {
         long segundosTotales = 0L;
 
         for (TiempoEscuchaEntity te : tiempos) {
-            if (bloqueados.contains(te.getTrackId())) continue;
             TrackEntity track = tracksPorId.get(te.getTrackId());
-            if (track == null) continue;
+            if (track == null || estaBloqueado(track, bloqueados, clavesCancionesBloqueadas)) continue;
             long seg = te.getSegundosEscuchados();
             if (seg > 0) {
                 segundosTotales += seg;
@@ -605,23 +621,32 @@ public class CatalogoService {
             }
         }
 
-        List<TrackEscuchadaDto> topEscuchadas = construirTopEscuchadas(tiempos, tracksPorId, bloqueados, 12);
+        List<TrackEscuchadaDto> topEscuchadas = construirTopEscuchadas(
+                tiempos, tracksPorId, bloqueados, clavesCancionesBloqueadas, 12
+        );
         long minutosEscuchadosTotales = segundosTotales / 60L;
 
         Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
         Map<Categoria, Integer> bonoRecienteCat = calcularBonoRecientePorCategoria(todos, interacciones);
-        List<String> artistasFavoritos = extraerArtistasFavoritos(todos, interacciones, tiempos);
+        Set<String> artistasRechazadosNetos = calcularArtistasRechazadosNetos(
+                resumen.dislikesPorArtista(),
+                resumen.likesPorArtista(),
+                segundosPorArtista
+        );
+        List<String> artistasFavoritos = extraerArtistasFavoritos(
+                todos, interacciones, tiempos, clavesCancionesBloqueadas, artistasRechazadosNetos
+        );
         Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
         Instant ahora = Instant.now();
 
         List<TrackEntity> disponibles = new ArrayList<>(todos.stream()
-                .filter(t -> !bloqueados.contains(t.getId()))
+                .filter(t -> !estaBloqueado(t, bloqueados, clavesCancionesBloqueadas))
                 .filter(t -> !favoritosIds.contains(t.getId()))
                 .filter(t -> filtro == null || t.getCategoria() == filtro)
                 .toList());
 
         // 1. Resolver PRIMERO la canción actual para que toda la cola sea 100% coherente con lo que suena
-        TrackEntity actual = resolverTrackPorId(todos, actualId, bloqueados);
+        TrackEntity actual = resolverTrackPorId(todos, actualId, bloqueados, clavesCancionesBloqueadas);
         if (actual == null && !disponibles.isEmpty()) {
             List<TrackEntity> preOrden = disponibles.stream()
                     .filter(t -> excluirId == null || !t.getId().equals(excluirId))
@@ -638,6 +663,11 @@ public class CatalogoService {
                                     segundosPorCat,
                                     ultimaEscuchaPorTrack,
                                     segundosPorTrack,
+                                    resumen.dislikesPorArtista(),
+                                    resumen.likesPorArtista(),
+                                    resumen.skipsPorArtista(),
+                                    resumen.ultimoDislikePorArtista(),
+                                    artistasRechazadosNetos,
                                     vistos,
                                     recienAgregadosIds,
                                     rotarIds,
@@ -653,7 +683,7 @@ public class CatalogoService {
             return new EstadoRecomendacion(
                     actual != null ? toDto(actual) : null,
                     List.of(),
-                    extraerFavoritos(todos, favoritosIds, bloqueados),
+                    extraerFavoritos(todos, favoritosIds, bloqueados, clavesCancionesBloqueadas),
                     mapaAfinidad,
                     artistasFavoritos,
                     todos.size(),
@@ -670,11 +700,27 @@ public class CatalogoService {
         String claveArtistaActual = actual != null ? claveArtistaPrincipal(actual.getArtista()) : null;
         boolean tieneContextoVivo = (actualId != null && !actualId.isBlank()) || !rotarIds.isEmpty();
 
-        // Excluimos la canción que ya está sonando de las tarjetas principales para no duplicarla en el Top 12
+        Set<String> clavesExcluirDeCola = new HashSet<>();
+        if (actual != null) {
+            clavesExcluirDeCola.add(YouTubeDiscoveryService.claveCancionNormalizada(actual.getArtista(), actual.getTitulo()));
+        }
+        for (String favId : favoritosIds) {
+            TrackEntity fav = tracksPorId.get(favId);
+            if (fav != null) {
+                clavesExcluirDeCola.add(YouTubeDiscoveryService.claveCancionNormalizada(fav.getArtista(), fav.getTitulo()));
+            }
+        }
+
+        // Excluimos la canción actual, equivalentes normalizados de actual/favoritos y deduplicamos subidas repetidas
         String idActualElegido = actual != null ? actual.getId() : null;
-        List<TrackEntity> poolRecomendaciones = new ArrayList<>(disponibles.stream()
-                .filter(t -> !t.getId().equals(idActualElegido))
-                .toList());
+        Map<String, TrackEntity> mejoresPorClave = new LinkedHashMap<>();
+        for (TrackEntity t : disponibles) {
+            if (t.getId().equals(idActualElegido)) continue;
+            String claveCancion = YouTubeDiscoveryService.claveCancionNormalizada(t.getArtista(), t.getTitulo());
+            if (clavesExcluirDeCola.contains(claveCancion)) continue;
+            mejoresPorClave.merge(claveCancion, t, this::elegirMejorVersionTrack);
+        }
+        List<TrackEntity> poolRecomendaciones = new ArrayList<>(mejoresPorClave.values());
 
         if (!rotarIds.isEmpty()) {
             Collections.shuffle(poolRecomendaciones);
@@ -694,6 +740,11 @@ public class CatalogoService {
                     segundosPorCat,
                     ultimaEscuchaPorTrack,
                     segundosPorTrack,
+                    resumen.dislikesPorArtista(),
+                    resumen.likesPorArtista(),
+                    resumen.skipsPorArtista(),
+                    resumen.ultimoDislikePorArtista(),
+                    artistasRechazadosNetos,
                     vistos,
                     recienAgregadosIds,
                     rotarIds,
@@ -710,6 +761,7 @@ public class CatalogoService {
 
         List<TrackEntity> candidatos = new ArrayList<>(diversificarColaContextual(
                 ordenados,
+                puntajes,
                 estiloActivo,
                 claveArtistaActual,
                 afinidadArtista,
@@ -720,7 +772,7 @@ public class CatalogoService {
         // Si la canción actual no tiene LIKE ni DISLIKE, la dejamos al final de la cola completa (fuera del Top 12)
         if (actual != null
                 && !favoritosIds.contains(actual.getId())
-                && !bloqueados.contains(actual.getId())
+                && !estaBloqueado(actual, bloqueados, clavesCancionesBloqueadas)
                 && (filtro == null || actual.getCategoria() == filtro)) {
             candidatos.add(actual);
         }
@@ -732,7 +784,7 @@ public class CatalogoService {
         return new EstadoRecomendacion(
                 actual != null ? toDto(actual) : null,
                 listaEstable,
-                extraerFavoritos(todos, favoritosIds, bloqueados),
+                extraerFavoritos(todos, favoritosIds, bloqueados, clavesCancionesBloqueadas),
                 mapaAfinidad,
                 artistasFavoritos,
                 todos.size(),
@@ -749,6 +801,7 @@ public class CatalogoService {
      */
     private List<TrackEntity> diversificarColaContextual(
             List<TrackEntity> ordenados,
+            Map<String, Integer> puntajes,
             Categoria estiloActivo,
             String claveArtistaActual,
             Map<String, Integer> afinidadArtista,
@@ -758,8 +811,11 @@ public class CatalogoService {
 
         List<TrackEntity> mismoEstilo = new ArrayList<>();
         List<TrackEntity> otrosEstilos = new ArrayList<>();
+        List<TrackEntity> penalizados = new ArrayList<>();
         for (TrackEntity t : ordenados) {
-            if (estiloActivo == null || t.getCategoria() == estiloActivo) {
+            if (puntajes.getOrDefault(t.getId(), 0) < 0) {
+                penalizados.add(t);
+            } else if (estiloActivo == null || t.getCategoria() == estiloActivo) {
                 mismoEstilo.add(t);
             } else {
                 otrosEstilos.add(t);
@@ -796,9 +852,10 @@ public class CatalogoService {
                 permitirDosDeArtistaPreferido
         );
 
-        // Fase 2: Agregar el resto del catálogo fuera del Top 12 (o completar si había <12 artistas únicos en total)
+        // Fase 2: Agregar el resto del catálogo fuera del Top 12 y al fondo los penalizados (rechazados/vistos)
         resultado.addAll(diferidosMismoEstilo);
         resultado.addAll(diferidosOtrosEstilos);
+        resultado.addAll(penalizados);
 
         return resultado;
     }
@@ -943,9 +1000,12 @@ public class CatalogoService {
     private List<String> extraerArtistasFavoritos(
             List<TrackEntity> todos,
             List<InteraccionEntity> interacciones,
-            List<TiempoEscuchaEntity> tiempos) {
+            List<TiempoEscuchaEntity> tiempos,
+            Set<String> clavesCancionesBloqueadas,
+            Set<String> artistasRechazadosNetos) {
         Map<String, String> nombreVisiblePorClave = new HashMap<>();
         Map<String, String> clavePorTrack = new HashMap<>();
+        Map<String, TrackEntity> tracksPorId = mapearTracksPorId(todos);
         for (TrackEntity t : todos) {
             String clave = claveArtistaPrincipal(t.getArtista());
             clavePorTrack.put(t.getId(), clave);
@@ -971,7 +1031,8 @@ public class CatalogoService {
 
         Map<String, Long> segundosPorArtista = new HashMap<>();
         for (TiempoEscuchaEntity te : tiempos) {
-            if (tracksBloqueados.contains(te.getTrackId())) continue;
+            TrackEntity track = tracksPorId.get(te.getTrackId());
+            if (track == null || estaBloqueado(track, tracksBloqueados, clavesCancionesBloqueadas)) continue;
             String clave = clavePorTrack.get(te.getTrackId());
             if (clave == null || te.getSegundosEscuchados() <= 0) continue;
             segundosPorArtista.merge(clave, te.getSegundosEscuchados(), Long::sum);
@@ -988,22 +1049,26 @@ public class CatalogoService {
 
         return puntajes.entrySet().stream()
                 .filter(e -> e.getValue() > 0)
+                .filter(e -> !artistasRechazadosNetos.contains(e.getKey()))
                 .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
                 .limit(5)
                 .map(e -> nombreVisiblePorClave.getOrDefault(e.getKey(), e.getKey()))
                 .toList();
     }
 
-    private List<Track> extraerFavoritos(List<TrackEntity> todos, Set<String> favoritosIds, Set<String> bloqueados) {
+    private List<Track> extraerFavoritos(
+            List<TrackEntity> todos,
+            Set<String> favoritosIds,
+            Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas) {
         Map<String, TrackEntity> porId = new HashMap<>();
         for (TrackEntity t : todos) {
             porId.put(t.getId(), t);
         }
         List<Track> resultado = new ArrayList<>();
         for (String id : favoritosIds) {
-            if (bloqueados.contains(id)) continue;
             TrackEntity entity = porId.get(id);
-            if (entity != null) {
+            if (entity != null && !estaBloqueado(entity, bloqueados, clavesCancionesBloqueadas)) {
                 resultado.add(toDto(entity));
             }
         }
@@ -1013,22 +1078,54 @@ public class CatalogoService {
     private List<String> extraerTitulosFavoritosRecientes(
             List<TrackEntity> todos,
             List<InteraccionEntity> interacciones,
+            Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas,
+            Set<String> artistasRechazadosNetos,
+            Categoria estiloObjetivo,
             int max) {
-        Map<String, TrackEntity> porId = new HashMap<>();
-        for (TrackEntity t : todos) {
-            porId.put(t.getId(), t);
-        }
-        List<String> lista = new ArrayList<>();
+        Map<String, TrackEntity> porId = mapearTracksPorId(todos);
+        List<String> mismoEstilo = new ArrayList<>();
+        List<String> otrosEstilos = new ArrayList<>();
         Set<String> vistos = new HashSet<>();
         for (InteraccionEntity inter : interacciones) {
             if (inter.getTipo() != TipoVoto.LIKE) continue;
             if (!vistos.add(inter.getTrackId())) continue;
             TrackEntity track = porId.get(inter.getTrackId());
-            if (track == null) continue;
-            lista.add(track.getArtista() + " - " + track.getTitulo());
-            if (lista.size() >= max) break;
+            if (track == null || estaBloqueado(track, bloqueados, clavesCancionesBloqueadas)) continue;
+            if (artistasRechazadosNetos.contains(claveArtistaPrincipal(track.getArtista()))) continue;
+            String texto = track.getArtista() + " - " + track.getTitulo();
+            if (estiloObjetivo == null || track.getCategoria() == estiloObjetivo) {
+                mismoEstilo.add(texto);
+            } else {
+                otrosEstilos.add(texto);
+            }
         }
-        return lista;
+        if (estiloObjetivo != null && mismoEstilo.size() >= 3) {
+            return mismoEstilo.stream().limit(max).toList();
+        }
+        List<String> combinado = new ArrayList<>(mismoEstilo);
+        combinado.addAll(otrosEstilos);
+        return combinado.stream().limit(max).toList();
+    }
+
+    private List<String> extraerEvitarParaIa(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones,
+            int max) {
+        Map<String, TrackEntity> porId = mapearTracksPorId(todos);
+        List<String> evitar = new ArrayList<>();
+        Set<String> clavesVistas = new HashSet<>();
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() != TipoVoto.DISLIKE) continue;
+            TrackEntity track = porId.get(inter.getTrackId());
+            if (track == null) continue;
+            String clave = YouTubeDiscoveryService.claveCancionNormalizada(track.getArtista(), track.getTitulo());
+            if (clavesVistas.add(clave)) {
+                evitar.add(track.getArtista() + " - " + track.getTitulo());
+                if (evitar.size() >= max) break;
+            }
+        }
+        return evitar;
     }
 
     private List<YouTubeDiscoveryService.ArtistaSemilla> extraerSemillasContextuales(
@@ -1036,6 +1133,8 @@ public class CatalogoService {
             List<InteraccionEntity> interacciones,
             List<TiempoEscuchaEntity> tiempos,
             Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas,
+            Set<String> artistasRechazadosNetos,
             TrackEntity actualTrack,
             Categoria estiloObjetivo) {
         Map<String, TrackEntity> porId = mapearTracksPorId(todos);
@@ -1043,7 +1142,10 @@ public class CatalogoService {
         Map<String, YouTubeDiscoveryService.ArtistaSemilla> semillas = new LinkedHashMap<>();
 
         // Semilla #1: la canción que está sonando ahora mismo (fidelidad inmediata a lo que escuchás)
-        if (actualTrack != null && (estiloObjetivo == null || actualTrack.getCategoria() == estiloObjetivo)) {
+        if (actualTrack != null
+                && !estaBloqueado(actualTrack, bloqueados, clavesCancionesBloqueadas)
+                && !artistasRechazadosNetos.contains(claveArtistaPrincipal(actualTrack.getArtista()))
+                && (estiloObjetivo == null || actualTrack.getCategoria() == estiloObjetivo)) {
             semillas.put(
                     claveArtistaPrincipal(actualTrack.getArtista()),
                     new YouTubeDiscoveryService.ArtistaSemilla(actualTrack.getArtista(), actualTrack.getCategoria())
@@ -1054,10 +1156,11 @@ public class CatalogoService {
         for (InteraccionEntity inter : interacciones) {
             if (inter.getTipo() != TipoVoto.LIKE) continue;
             TrackEntity track = porId.get(inter.getTrackId());
-            if (track == null || bloqueados.contains(track.getId())) continue;
+            if (track == null || estaBloqueado(track, bloqueados, clavesCancionesBloqueadas)) continue;
             if (estiloObjetivo != null && track.getCategoria() != estiloObjetivo) continue;
 
             String clave = claveArtistaPrincipal(track.getArtista());
+            if (artistasRechazadosNetos.contains(clave)) continue;
             semillas.putIfAbsent(clave, new YouTubeDiscoveryService.ArtistaSemilla(track.getArtista(), track.getCategoria()));
             if (semillas.size() >= 6) break;
         }
@@ -1067,11 +1170,12 @@ public class CatalogoService {
             Map<String, Long> segundosPorArtistaEstilo = new HashMap<>();
             Map<String, YouTubeDiscoveryService.ArtistaSemilla> semillaPorArtista = new HashMap<>();
             for (TiempoEscuchaEntity te : tiempos) {
-                if (bloqueados.contains(te.getTrackId()) || te.getSegundosEscuchados() <= 0) continue;
+                if (te.getSegundosEscuchados() <= 0) continue;
                 TrackEntity track = porId.get(te.getTrackId());
-                if (track == null) continue;
+                if (track == null || estaBloqueado(track, bloqueados, clavesCancionesBloqueadas)) continue;
                 if (estiloObjetivo != null && track.getCategoria() != estiloObjetivo) continue;
                 String clave = claveArtistaPrincipal(track.getArtista());
+                if (artistasRechazadosNetos.contains(clave)) continue;
                 segundosPorArtistaEstilo.merge(clave, te.getSegundosEscuchados(), Long::sum);
                 semillaPorArtista.putIfAbsent(
                         clave,
@@ -1093,9 +1197,11 @@ public class CatalogoService {
             for (InteraccionEntity inter : interacciones) {
                 if (inter.getTipo() != TipoVoto.LIKE) continue;
                 TrackEntity track = porId.get(inter.getTrackId());
-                if (track == null || bloqueados.contains(track.getId())) continue;
+                if (track == null || estaBloqueado(track, bloqueados, clavesCancionesBloqueadas)) continue;
+                String clave = claveArtistaPrincipal(track.getArtista());
+                if (artistasRechazadosNetos.contains(clave)) continue;
                 semillas.putIfAbsent(
-                        claveArtistaPrincipal(track.getArtista()),
+                        clave,
                         new YouTubeDiscoveryService.ArtistaSemilla(track.getArtista(), track.getCategoria())
                 );
                 if (semillas.size() >= 4) break;
@@ -1152,6 +1258,11 @@ public class CatalogoService {
             Map<Categoria, Long> segundosPorCat,
             Map<String, Instant> ultimaEscuchaPorTrack,
             Map<String, Long> segundosPorTrack,
+            Map<String, Integer> dislikesPorArtista,
+            Map<String, Integer> likesPorArtista,
+            Map<String, Integer> skipsPorArtista,
+            Map<String, Instant> ultimoDislikePorArtista,
+            Set<String> artistasRechazadosNetos,
             Set<String> vistos,
             Set<String> recienAgregadosIds,
             Set<String> rotarIds,
@@ -1194,6 +1305,36 @@ public class CatalogoService {
                 penalizacionRecienEscuchada = -180;
             }
         }
+
+        int penalizacionArtistaRechazado = artistasRechazadosNetos.contains(claveArtista) ? -2400 : 0;
+        int penalizacionEtiquetaRechazada = 0;
+        if (!artistasRechazadosNetos.isEmpty() && !etLower.isEmpty()) {
+            String normEtiqueta = " " + YouTubeDiscoveryService.normalizarBusqueda(track.getEtiqueta()) + " ";
+            for (String rechazado : artistasRechazadosNetos) {
+                String normRech = YouTubeDiscoveryService.normalizarBusqueda(rechazado);
+                if (!normRech.isEmpty() && normEtiqueta.contains(" " + normRech + " ")) {
+                    penalizacionEtiquetaRechazada = -1100;
+                    break;
+                }
+            }
+        }
+
+        int penalizacionEnfriamiento = 0;
+        if (dislikesPorArtista.getOrDefault(claveArtista, 0) > 0
+                && likesPorArtista.getOrDefault(claveArtista, 0) > 0) {
+            Instant ultimoDislike = ultimoDislikePorArtista.get(claveArtista);
+            if (ultimoDislike != null && Duration.between(ultimoDislike, ahora).toMinutes() < 30) {
+                penalizacionEnfriamiento = -380;
+            }
+        }
+
+        int penalizacionFatigaSkips = 0;
+        if (skipsPorArtista.getOrDefault(claveArtista, 0) >= 3
+                && likesPorArtista.getOrDefault(claveArtista, 0) == 0
+                && segundosPorArtista.getOrDefault(claveArtista, 0L) < 45L) {
+            penalizacionFatigaSkips = -300;
+        }
+
         int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
         int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 320 : 0;
         int variacionViva = aplicarVariacionViva ? ThreadLocalRandom.current().nextInt(0, 36) : 0;
@@ -1210,12 +1351,153 @@ public class CatalogoService {
                 + bonoTiempoArtista
                 + bonoTiempoCategoria
                 + penalizacionRecienEscuchada
+                + penalizacionArtistaRechazado
+                + penalizacionEtiquetaRechazada
+                + penalizacionEnfriamiento
+                + penalizacionFatigaSkips
                 + bonoFrescura
                 + bonoLoteNuevo
                 + variacionViva
                 + penalizacionRotacion
                 + penalizacionVisto;
     }
+
+    private InteraccionesUsuarioResumen resumirInteracciones(
+            List<TrackEntity> todos,
+            List<InteraccionEntity> interacciones) {
+        Map<String, TrackEntity> tracksPorId = mapearTracksPorId(todos);
+        Set<String> bloqueadosIds = new HashSet<>();
+        Set<String> clavesCancionesBloqueadas = new HashSet<>();
+        Set<String> vistosIds = new HashSet<>();
+        Set<String> favoritosIds = new LinkedHashSet<>();
+        Map<String, Integer> dislikesPorArtista = new HashMap<>();
+        Map<String, Integer> likesPorArtista = new HashMap<>();
+        Map<String, Integer> skipsPorArtista = new HashMap<>();
+        Map<String, Instant> ultimoDislikePorArtista = new HashMap<>();
+        Set<String> votosUnicos = new HashSet<>();
+
+        for (InteraccionEntity inter : interacciones) {
+            TrackEntity track = tracksPorId.get(inter.getTrackId());
+            String claveArtista = track != null ? claveArtistaPrincipal(track.getArtista()) : null;
+            switch (inter.getTipo()) {
+                case DISLIKE -> {
+                    bloqueadosIds.add(inter.getTrackId());
+                    if (track != null) {
+                        clavesCancionesBloqueadas.add(
+                                YouTubeDiscoveryService.claveCancionNormalizada(track.getArtista(), track.getTitulo())
+                        );
+                    }
+                    if (claveArtista != null) {
+                        if (votosUnicos.add("DISLIKE:" + inter.getTrackId())) {
+                            dislikesPorArtista.merge(claveArtista, 1, Integer::sum);
+                        }
+                        if (inter.getCreadoEn() != null) {
+                            ultimoDislikePorArtista.merge(
+                                    claveArtista,
+                                    inter.getCreadoEn(),
+                                    (a, b) -> a.isAfter(b) ? a : b
+                            );
+                        }
+                    }
+                }
+                case LIKE -> {
+                    favoritosIds.add(inter.getTrackId());
+                    if (claveArtista != null && votosUnicos.add("LIKE:" + inter.getTrackId())) {
+                        likesPorArtista.merge(claveArtista, 1, Integer::sum);
+                    }
+                }
+                case SKIP -> {
+                    vistosIds.add(inter.getTrackId());
+                    if (claveArtista != null) {
+                        skipsPorArtista.merge(claveArtista, 1, Integer::sum);
+                    }
+                }
+                case UNLIKE -> {
+                    // No se persisten filas UNLIKE; se eliminan las filas LIKE existentes
+                }
+            }
+        }
+        return new InteraccionesUsuarioResumen(
+                bloqueadosIds,
+                clavesCancionesBloqueadas,
+                vistosIds,
+                favoritosIds,
+                dislikesPorArtista,
+                likesPorArtista,
+                skipsPorArtista,
+                ultimoDislikePorArtista
+        );
+    }
+
+    private static boolean estaBloqueado(
+            TrackEntity track,
+            Set<String> bloqueadosIds,
+            Set<String> clavesCancionesBloqueadas) {
+        if (track == null) return true;
+        if (bloqueadosIds.contains(track.getId())) return true;
+        return clavesCancionesBloqueadas.contains(
+                YouTubeDiscoveryService.claveCancionNormalizada(track.getArtista(), track.getTitulo())
+        );
+    }
+
+    private Map<String, Long> calcularSegundosPorArtista(
+            List<TiempoEscuchaEntity> tiempos,
+            Map<String, TrackEntity> tracksPorId,
+            Set<String> bloqueadosIds,
+            Set<String> clavesCancionesBloqueadas) {
+        Map<String, Long> segundosPorArtista = new HashMap<>();
+        for (TiempoEscuchaEntity te : tiempos) {
+            if (te.getSegundosEscuchados() <= 0) continue;
+            TrackEntity track = tracksPorId.get(te.getTrackId());
+            if (track == null || estaBloqueado(track, bloqueadosIds, clavesCancionesBloqueadas)) continue;
+            segundosPorArtista.merge(claveArtistaPrincipal(track.getArtista()), te.getSegundosEscuchados(), Long::sum);
+        }
+        return segundosPorArtista;
+    }
+
+    private Set<String> calcularArtistasRechazadosNetos(
+            Map<String, Integer> dislikesPorArtista,
+            Map<String, Integer> likesPorArtista,
+            Map<String, Long> segundosPorArtista) {
+        Set<String> rechazados = new HashSet<>();
+        for (Map.Entry<String, Integer> entry : dislikesPorArtista.entrySet()) {
+            String artista = entry.getKey();
+            if (entry.getValue() > 0
+                    && likesPorArtista.getOrDefault(artista, 0) == 0
+                    && segundosPorArtista.getOrDefault(artista, 0L) < 90L) {
+                rechazados.add(artista);
+            }
+        }
+        return rechazados;
+    }
+
+    private TrackEntity elegirMejorVersionTrack(TrackEntity a, TrackEntity b) {
+        return puntajeCalidadVersion(b) > puntajeCalidadVersion(a) ? b : a;
+    }
+
+    private int puntajeCalidadVersion(TrackEntity track) {
+        String titulo = track.getTitulo() == null ? "" : track.getTitulo().toLowerCase(Locale.ROOT);
+        String canal = track.getCanal() == null ? "" : track.getCanal().toLowerCase(Locale.ROOT);
+        int score = track.getPuntajeBase();
+        if (titulo.contains("official") || titulo.contains("oficial")) {
+            score += 100;
+        }
+        if (canal.contains("vevo") || canal.contains("official")) {
+            score += 60;
+        }
+        return score;
+    }
+
+    private record InteraccionesUsuarioResumen(
+            Set<String> bloqueadosIds,
+            Set<String> clavesCancionesBloqueadas,
+            Set<String> vistosIds,
+            Set<String> favoritosIds,
+            Map<String, Integer> dislikesPorArtista,
+            Map<String, Integer> likesPorArtista,
+            Map<String, Integer> skipsPorArtista,
+            Map<String, Instant> ultimoDislikePorArtista
+    ) {}
 
     private Map<String, TrackEntity> mapearTracksPorId(List<TrackEntity> todos) {
         Map<String, TrackEntity> mapa = new HashMap<>(todos.size());
@@ -1229,11 +1511,12 @@ public class CatalogoService {
             List<TiempoEscuchaEntity> tiempos,
             Map<String, TrackEntity> tracksPorId,
             Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas,
             int limite) {
         return tiempos.stream()
                 .filter(te -> te.getSegundosEscuchados() > 0)
-                .filter(te -> !bloqueados.contains(te.getTrackId()))
                 .filter(te -> tracksPorId.containsKey(te.getTrackId()))
+                .filter(te -> !estaBloqueado(tracksPorId.get(te.getTrackId()), bloqueados, clavesCancionesBloqueadas))
                 .sorted(Comparator.comparingLong(TiempoEscuchaEntity::getSegundosEscuchados).reversed())
                 .limit(limite)
                 .map(te -> toTrackEscuchadaDto(tracksPorId.get(te.getTrackId()), te))
@@ -1244,20 +1527,35 @@ public class CatalogoService {
             List<TrackEntity> todos,
             List<TiempoEscuchaEntity> tiempos,
             Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas,
+            Categoria estiloObjetivo,
             int limite) {
         Map<String, TrackEntity> porId = mapearTracksPorId(todos);
-        return tiempos.stream()
+        List<String> mismoEstilo = new ArrayList<>();
+        List<String> otrosEstilos = new ArrayList<>();
+        List<TiempoEscuchaEntity> ordenados = tiempos.stream()
                 .filter(te -> te.getSegundosEscuchados() >= 30)
-                .filter(te -> !bloqueados.contains(te.getTrackId()))
                 .filter(te -> porId.containsKey(te.getTrackId()))
+                .filter(te -> !estaBloqueado(porId.get(te.getTrackId()), bloqueados, clavesCancionesBloqueadas))
                 .sorted(Comparator.comparingLong(TiempoEscuchaEntity::getSegundosEscuchados).reversed())
-                .limit(limite)
-                .map(te -> {
-                    TrackEntity t = porId.get(te.getTrackId());
-                    long minutos = Math.max(1L, te.getSegundosEscuchados() / 60L);
-                    return t.getArtista() + " - " + t.getTitulo() + " (" + minutos + " min)";
-                })
                 .toList();
+
+        for (TiempoEscuchaEntity te : ordenados) {
+            TrackEntity t = porId.get(te.getTrackId());
+            long minutos = Math.max(1L, te.getSegundosEscuchados() / 60L);
+            String texto = t.getArtista() + " - " + t.getTitulo() + " (" + minutos + " min)";
+            if (estiloObjetivo == null || t.getCategoria() == estiloObjetivo) {
+                mismoEstilo.add(texto);
+            } else {
+                otrosEstilos.add(texto);
+            }
+        }
+        if (estiloObjetivo != null && mismoEstilo.size() >= 3) {
+            return mismoEstilo.stream().limit(limite).toList();
+        }
+        List<String> combinado = new ArrayList<>(mismoEstilo);
+        combinado.addAll(otrosEstilos);
+        return combinado.stream().limit(limite).toList();
     }
 
     private TrackEscuchadaDto toTrackEscuchadaDto(TrackEntity track, TiempoEscuchaEntity registro) {

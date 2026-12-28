@@ -35,6 +35,9 @@ class CatalogoServiceTest {
     @Autowired
     private TrackRepository trackRepository;
 
+    @Autowired
+    private YouTubeDiscoveryService discoveryService;
+
     @Test
     void likeSubeAfinidadDeSubgeneroYMantieneCancionActual() {
         EstadoRecomendacion inicial = service.obtenerEstado("test-user", null, null);
@@ -411,5 +414,84 @@ class CatalogoServiceTest {
             assertEquals(0, estado.afinidad().get(c));
         }
         assertTrue(estado.favoritos().isEmpty());
+    }
+
+    @Test
+    void dislikeBloqueaDuplicadosDeLaMismaCancionYPenalizaArtistaRechazado() {
+        trackRepository.save(new TrackEntity("ak-ban-1", "ak000000001", "Akon - Bananza", "Akon", "AkonVEVO", Categoria.MIX_URBANO, "Urbano", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("ak-ban-2", "ak000000002", "Akon - Bananza [Lyrics]", "Akon", "LyricsChannel", Categoria.MIX_URBANO, "Urbano", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("ak-lon", "ak000000003", "Akon - Lonely", "Akon", "AkonVEVO", Categoria.MIX_URBANO, "Urbano", 15, "YOUTUBE_API"));
+        for (int i = 1; i <= 5; i++) {
+            trackRepository.save(new TrackEntity(
+                    "urb-oth-" + i,
+                    String.format("uo%09d", i),
+                    "Urbano Art " + i + " - Hit " + i,
+                    "Urbano Art " + i,
+                    "UrbChannel",
+                    Categoria.MIX_URBANO,
+                    "Urbano",
+                    14,
+                    "YOUTUBE_API"
+            ));
+        }
+
+        EstadoRecomendacion trasDislike = service.registrarVoto(
+                "user-dislike",
+                "ak-ban-1",
+                TipoVoto.DISLIKE,
+                Categoria.MIX_URBANO,
+                "ak-ban-1"
+        );
+
+        var catalogoUrbano = service.listar("user-dislike", Categoria.MIX_URBANO);
+        assertFalse(catalogoUrbano.stream().anyMatch(t -> t.id().equals("ak-ban-1")));
+        assertFalse(catalogoUrbano.stream().anyMatch(t -> t.id().equals("ak-ban-2")));
+
+        assertNotNull(trasDislike.actual());
+        assertNotEquals("ak-ban-1", trasDislike.actual().id());
+        assertNotEquals("ak-ban-2", trasDislike.actual().id());
+        assertNotEquals("ak-lon", trasDislike.actual().id());
+        assertFalse(trasDislike.cola().stream().anyMatch(t -> t.id().equals("ak-ban-1") || t.id().equals("ak-ban-2")));
+
+        var colaSinActual = trasDislike.cola().stream()
+                .filter(t -> !t.id().equals(trasDislike.actual().id()))
+                .toList();
+        int idxLonely = -1;
+        for (int i = 0; i < colaSinActual.size(); i++) {
+            if ("ak-lon".equals(colaSinActual.get(i).id())) {
+                idxLonely = i;
+                break;
+            }
+        }
+        assertTrue(idxLonely >= 4, "Akon - Lonely debe quedar relegado al fondo tras los demás temas urbanos");
+        assertEquals(colaSinActual.size() - 1, idxLonely);
+    }
+
+    @Test
+    void colaDeduplicaVersionesRepetidasDeLaMismaCancion() {
+        trackRepository.save(new TrackEntity("lu-off", "lu000000001", "Akon - Locked Up (Official Music Video) ft. Styles P", "Akon", "AkonVEVO", Categoria.MIX_URBANO, "Urbano", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("lu-dup", "lu000000002", "Locked Up", "Akon", "Topic", Categoria.MIX_URBANO, "Urbano", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("urb-now", "un000000001", "Usher - Yeah!", "Usher", "UsherVEVO", Categoria.MIX_URBANO, "Urbano", 15, "YOUTUBE_API"));
+
+        EstadoRecomendacion estado = service.obtenerEstado("user-dedup", Categoria.MIX_URBANO, "urb-now");
+
+        long cantidadLockedUp = estado.cola().stream()
+                .filter(t -> YouTubeDiscoveryService.claveCancionNormalizada(t.artista(), t.titulo()).equals("akon::locked up"))
+                .count();
+        assertEquals(1, cantidadLockedUp);
+        assertTrue(estado.cola().stream().anyMatch(t -> t.id().equals("lu-off")));
+        assertFalse(estado.cola().stream().anyMatch(t -> t.id().equals("lu-dup")));
+    }
+
+    @Test
+    void detectarCategoriaRespetaArtistaConocidoAunqueSugeridaSeaOtra() {
+        assertEquals(
+                Categoria.POP,
+                discoveryService.detectarCategoria("Lady Gaga", "Lady Gaga - Just Dance", Categoria.MIX_URBANO)
+        );
+        assertEquals(
+                Categoria.SYNTH_PHONK,
+                discoveryService.detectarCategoria("Kavinsky", "Kavinsky - Nightcall", Categoria.MIX_URBANO)
+        );
     }
 }

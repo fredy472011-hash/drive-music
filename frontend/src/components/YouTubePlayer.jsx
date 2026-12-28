@@ -110,6 +110,16 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
         onProgressRef.current(seconds, dur);
       }
     },
+    playVideo(nextVideoId) {
+      if (!nextVideoId) return;
+      autoPlayRef.current = true;
+      latestVideoIdRef.current = nextVideoId;
+      const p = playerRef.current;
+      if (p && playerReadyRef.current && typeof p.loadVideoById === 'function') {
+        p.loadVideoById(nextVideoId);
+        if (typeof onProgressRef.current === 'function') onProgressRef.current(0, 0);
+      }
+    },
   }));
 
   useEffect(() => {
@@ -119,6 +129,18 @@ const YouTubePlayer = forwardRef(function YouTubePlayer(
     let cancelado = false;
 
     if (playerRef.current && playerReadyRef.current) {
+      const currentLoadedId =
+        typeof playerRef.current.getVideoData === 'function'
+          ? playerRef.current.getVideoData()?.video_id
+          : null;
+      const state =
+        typeof playerRef.current.getPlayerState === 'function'
+          ? playerRef.current.getPlayerState()
+          : -1;
+      if (currentLoadedId === youtubeId && (state === 1 || state === 3)) {
+        return;
+      }
+
       if (autoPlayRef.current && typeof playerRef.current.loadVideoById === 'function') {
         playerRef.current.loadVideoById(youtubeId);
       } else if (typeof playerRef.current.cueVideoById === 'function') {
