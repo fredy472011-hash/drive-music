@@ -8,6 +8,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -24,8 +25,8 @@ import java.util.regex.Pattern;
 
 /**
  * Integración opcional y 100% gratuita ($0/mes) con Google Gemini API (Google AI Studio Free Tier).
- * Si GEMINI_API_KEY no está configurada o alcanza el límite diario gratuito (HTTP 429),
- * devuelve lista vacía sin romper el flujo para hacer fallback transparente a Deezer + YouTube.
+ * Usa los modelos vigentes (gemini-3.5-flash-lite, gemini-3.8-flash, gemini-flash-latest) y, si fuera necesario,
+ * autodescubre modelos Flash disponibles para la clave vía /v1beta/models.
  */
 @Service
 public class GeminiCuratorService {
@@ -36,31 +37,34 @@ public class GeminiCuratorService {
 
     private record CacheEntry(List<SugerenciaIa> sugerencias, Instant expiraEn) {}
 
-    private static final Pattern ITEM_JSON_PATTERN = Pattern.compile(
-            "\\{[^{}]*?\"artista\"\\s*:\\s*\"([^\"]+)\"[^{}]*?\"cancion\"\\s*:\\s*\"([^\"]+)\"(?:[^{}]*?\"motivo\"\\s*:\\s*\"([^\"]*)\")?[^{}]*?\\}",
-            Pattern.DOTALL
-    );
+    private static final Pattern OBJECT_PATTERN = Pattern.compile("\\{[^{}]+\\}");
+    private static final Pattern ARTISTA_PATTERN = Pattern.compile("\"artista\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+    private static final Pattern CANCION_PATTERN = Pattern.compile("\"cancion\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+    private static final Pattern MOTIVO_PATTERN = Pattern.compile("\"motivo\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
 
     private static final Duration CACHE_TTL = Duration.ofMinutes(25);
+    private static final Duration DISCOVERY_TTL = Duration.ofHours(6);
 
     private final RestClient geminiClient;
     private final String apiKey;
     private final String modeloPrimario;
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    private volatile List<String> modelosDescubiertos = List.of();
+    private volatile Instant descubrimientoExpiraEn = Instant.EPOCH;
 
     public GeminiCuratorService(
             @Value("${app.ai.gemini-api-key:}") String apiKey,
-            @Value("${app.ai.gemini-model:gemini-2.5-flash}") String modeloPrimario) {
+            @Value("${app.ai.gemini-model:gemini-3.5-flash-lite}") String modeloPrimario) {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.modeloPrimario = (modeloPrimario == null || modeloPrimario.isBlank())
-                ? "gemini-2.5-flash"
+                ? "gemini-3.5-flash-lite"
                 : modeloPrimario.trim();
 
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(Duration.ofSeconds(12));
+        factory.setReadTimeout(Duration.ofSeconds(15));
 
         this.geminiClient = RestClient.builder()
                 .baseUrl("https://generativelanguage.googleapis.com")
@@ -104,7 +108,7 @@ public class GeminiCuratorService {
                 Otros artistas que suele marcar con Me gusta: %s.
                 Sugerí exactamente 10 canciones oficiales reales que suenen MUY bien después de "%s":
                 - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s").
-                - Incluí 8 éxitos icónicos o muy afines en ritmo, época y onda a "%s" de "%s" (sin mezclar reggaetón/urbano con pop ochentoso, ni bandas sonoras infantiles, ni canciones menores de relleno).
+                - Incluí 8 éxitos icónicos o muy afines en ritmo, época y onda a "%s" de "%s" (sin mezclar reggaetón/urbano con pop ochentoso, ni bandas sonoras infantiles, ni canciones en idiomas aleatorios ni relleno).
                 - Cada artista distinto (excepto los 2 de "%s").
                 - Prohibido temas navideños, compilados de 1 hora, karaoke o covers.
                 Respondé ÚNICAMENTE un arreglo JSON válido con este formato exacto:
@@ -162,42 +166,129 @@ public class GeminiCuratorService {
     }
 
     private List<SugerenciaIa> consultarGemini(String prompt) {
-        Set<String> modelos = new LinkedHashSet<>();
-        modelos.add(modeloPrimario);
-        modelos.add("gemini-2.5-flash-lite");
-        modelos.add("gemini-2.0-flash");
+        List<String> candidatos = construirListaModelos();
+        int intentos = 0;
 
-        for (String mod : modelos) {
-            try {
-                boolean soportaThinkingConfig = mod.contains("2.5");
-                GenerationConfig config = soportaThinkingConfig
-                        ? new GenerationConfig("application/json", 0.5, 2048, new ThinkingConfig(0))
-                        : new GenerationConfig("application/json", 0.5, 2048, null);
+        for (String mod : candidatos) {
+            if (intentos >= 4) break;
+            intentos++;
 
-                GeminiRequest req = new GeminiRequest(
-                        List.of(new Content(List.of(new Part(prompt)))),
-                        config
-                );
+            List<SugerenciaIa> res = llamarModelo(mod, prompt);
+            if (!res.isEmpty()) {
+                return res;
+            }
+        }
 
-                GeminiResponse resp = geminiClient.post()
-                        .uri("/v1beta/models/{model}:generateContent?key={key}", mod, apiKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(req)
-                        .retrieve()
-                        .body(GeminiResponse.class);
+        // Si los nombres fijos fallaron, autodescubrir modelos disponibles para esta API key y reintentar
+        List<String> descubiertos = descubrirModelosFlashDisponibles();
+        for (String mod : descubiertos) {
+            if (candidatos.contains(mod)) continue;
+            if (intentos >= 6) break;
+            intentos++;
 
-                String texto = extraerTextoRespuesta(resp);
-                List<SugerenciaIa> parseadas = parsearSugerenciasJson(texto);
-                if (!parseadas.isEmpty()) {
-                    log.info("Gemini IA ({}) devolvió {} sugerencias", mod, parseadas.size());
-                    return parseadas;
-                }
-                log.warn("Gemini IA ({}) respondió vacío o JSON no parseable", mod);
-            } catch (Exception ex) {
-                log.warn("Fallo al consultar Gemini IA ({}): {}", mod, ex.getClass().getSimpleName());
+            List<SugerenciaIa> res = llamarModelo(mod, prompt);
+            if (!res.isEmpty()) {
+                return res;
             }
         }
         return List.of();
+    }
+
+    private List<String> construirListaModelos() {
+        Set<String> modelos = new LinkedHashSet<>();
+        modelos.add(modeloPrimario);
+        modelos.add("gemini-3.5-flash-lite");
+        modelos.add("gemini-3.8-flash");
+        modelos.add("gemini-flash-latest");
+        if (Instant.now().isBefore(descubrimientoExpiraEn)) {
+            modelos.addAll(modelosDescubiertos);
+        }
+        return new ArrayList<>(modelos);
+    }
+
+    private List<SugerenciaIa> llamarModelo(String modelId, String prompt) {
+        try {
+            // Payload limpio sin thinkingBudget deprecado: funciona en Gemini 3.x, alias latest y modelos Flash-Lite
+            GeminiRequest req = new GeminiRequest(
+                    List.of(new Content(List.of(new Part(prompt)))),
+                    new GenerationConfig("application/json", 0.45, 2048)
+            );
+
+            GeminiResponse resp = geminiClient.post()
+                    .uri("/v1beta/models/{model}:generateContent", modelId)
+                    .header("x-goog-api-key", apiKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(req)
+                    .retrieve()
+                    .body(GeminiResponse.class);
+
+            String texto = extraerTextoRespuesta(resp);
+            List<SugerenciaIa> parseadas = parsearSugerenciasJson(texto);
+            if (!parseadas.isEmpty()) {
+                log.info("Gemini IA ({}) devolvió {} sugerencias", modelId, parseadas.size());
+                return parseadas;
+            }
+            log.warn("Gemini IA ({}) respondió vacío o JSON no parseable (chars={})",
+                    modelId, texto == null ? 0 : texto.length());
+        } catch (RestClientResponseException ex) {
+            String detalle = ex.getResponseBodyAsString();
+            if (detalle != null && detalle.length() > 180) {
+                detalle = detalle.substring(0, 180);
+            }
+            log.warn("Gemini IA ({}) devolvió HTTP {}: {}", modelId, ex.getStatusCode().value(), detalle);
+        } catch (Exception ex) {
+            log.warn("Fallo al consultar Gemini IA ({}): {} - {}",
+                    modelId, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+        return List.of();
+    }
+
+    private List<String> descubrirModelosFlashDisponibles() {
+        if (Instant.now().isBefore(descubrimientoExpiraEn) && !modelosDescubiertos.isEmpty()) {
+            return modelosDescubiertos;
+        }
+        try {
+            ModelsListResponse resp = geminiClient.get()
+                    .uri("/v1beta/models?pageSize=50")
+                    .header("x-goog-api-key", apiKey)
+                    .retrieve()
+                    .body(ModelsListResponse.class);
+
+            if (resp == null || resp.models() == null) {
+                return List.of();
+            }
+
+            List<String> validos = new ArrayList<>();
+            for (ModelInfo info : resp.models()) {
+                if (info == null || info.name() == null || info.supportedGenerationMethods() == null) continue;
+                if (!info.supportedGenerationMethods().contains("generateContent")) continue;
+                String id = info.name().replaceFirst("^models/", "").trim();
+                String lower = id.toLowerCase(Locale.ROOT);
+                if (!lower.contains("flash")) continue;
+                if (lower.contains("image") || lower.contains("tts") || lower.contains("audio")
+                        || lower.contains("embedding") || lower.contains("live") || lower.contains("thinking-exp")
+                        || lower.contains("2.0")) {
+                    continue;
+                }
+                validos.add(id);
+            }
+
+            // Preferir flash-lite / modelos estables más recientes
+            validos.sort((a, b) -> {
+                int pa = a.contains("flash-lite") ? 0 : (a.contains("latest") ? 2 : 1);
+                int pb = b.contains("flash-lite") ? 0 : (b.contains("latest") ? 2 : 1);
+                if (pa != pb) return Integer.compare(pa, pb);
+                return b.compareTo(a);
+            });
+
+            modelosDescubiertos = List.copyOf(validos);
+            descubrimientoExpiraEn = Instant.now().plus(DISCOVERY_TTL);
+            log.info("Gemini IA modelos Flash descubiertos: {}", validos);
+            return modelosDescubiertos;
+        } catch (Exception ex) {
+            log.warn("No se pudo listar modelos Gemini: {}", ex.getClass().getSimpleName());
+            return List.of();
+        }
     }
 
     static List<SugerenciaIa> parsearSugerenciasJson(String json) {
@@ -205,18 +296,31 @@ public class GeminiCuratorService {
             return List.of();
         }
         List<SugerenciaIa> resultado = new ArrayList<>();
-        Matcher matcher = ITEM_JSON_PATTERN.matcher(json);
-        while (matcher.find()) {
-            String artista = matcher.group(1).trim();
-            String cancion = matcher.group(2).trim();
-            String motivo = matcher.group(3) != null && !matcher.group(3).isBlank()
-                    ? matcher.group(3).trim()
-                    : "Curado por Gemini IA";
-            if (!artista.isEmpty() && !cancion.isEmpty()) {
-                resultado.add(new SugerenciaIa(artista, cancion, motivo));
+        Matcher objMatcher = OBJECT_PATTERN.matcher(json);
+        while (objMatcher.find()) {
+            String obj = objMatcher.group();
+            String artista = extraerCampo(ARTISTA_PATTERN, obj);
+            String cancion = extraerCampo(CANCION_PATTERN, obj);
+            String motivo = extraerCampo(MOTIVO_PATTERN, obj);
+
+            if (artista != null && !artista.isBlank() && cancion != null && !cancion.isBlank()) {
+                String motivoFinal = (motivo != null && !motivo.isBlank())
+                        ? motivo.trim()
+                        : "Curado por Gemini IA";
+                resultado.add(new SugerenciaIa(artista.trim(), cancion.trim(), motivoFinal));
             }
         }
         return resultado;
+    }
+
+    private static String extraerCampo(Pattern pattern, String obj) {
+        Matcher m = pattern.matcher(obj);
+        if (!m.find()) return null;
+        return m.group(1)
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .replace("\\n", " ")
+                .trim();
     }
 
     private String extraerTextoRespuesta(GeminiResponse resp) {
@@ -228,8 +332,13 @@ public class GeminiCuratorService {
                 || primero.content().parts().isEmpty()) {
             return "";
         }
-        String text = primero.content().parts().get(0).text();
-        return text == null ? "" : text;
+        StringBuilder sb = new StringBuilder();
+        for (Part part : primero.content().parts()) {
+            if (part != null && part.text() != null && !part.text().isBlank()) {
+                sb.append(part.text());
+            }
+        }
+        return sb.toString();
     }
 
     private List<SugerenciaIa> leerCache(String key) {
@@ -272,15 +381,16 @@ public class GeminiCuratorService {
 
     private record Part(String text) {}
 
-    private record ThinkingConfig(int thinkingBudget) {}
-
     private record GenerationConfig(
             String responseMimeType,
             double temperature,
-            int maxOutputTokens,
-            ThinkingConfig thinkingConfig) {}
+            int maxOutputTokens) {}
 
     private record GeminiResponse(List<Candidate> candidates) {}
 
     private record Candidate(Content content) {}
+
+    private record ModelsListResponse(List<ModelInfo> models) {}
+
+    private record ModelInfo(String name, List<String> supportedGenerationMethods) {}
 }

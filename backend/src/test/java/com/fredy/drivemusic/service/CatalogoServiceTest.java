@@ -301,10 +301,13 @@ class CatalogoServiceTest {
         assertTrue(parseados.get(0).getTitulo().contains("Tití Me Preguntó"));
 
         var sugerenciasIa = GeminiCuratorService.parsearSugerenciasJson("""
-                [{"artista":"Michael Jackson","cancion":"Human Nature","motivo":"Pop ochentoso suave"}]
+                [{"artista":"Michael Jackson","cancion":"Human Nature","motivo":"Pop ochentoso suave"},
+                 {"motivo":"Funk 80s","cancion":"1999","artista":"Prince"}]
                 """);
-        assertEquals(1, sugerenciasIa.size());
+        assertEquals(2, sugerenciasIa.size());
         assertEquals("Michael Jackson", sugerenciasIa.get(0).artista());
+        assertEquals("Prince", sugerenciasIa.get(1).artista());
+        assertEquals("1999", sugerenciasIa.get(1).cancion());
     }
 
     @Test

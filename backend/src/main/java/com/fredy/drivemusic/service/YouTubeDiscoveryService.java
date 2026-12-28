@@ -282,11 +282,14 @@ public class YouTubeDiscoveryService {
                 List<TrackEntity> hallados = buscarEnYouTubeInnerTube(
                         q,
                         estiloObjetivo,
-                        2,
+                        3,
                         "Gemini IA · " + limitarTexto(sug.motivo(), 34),
                         sug.artista()
                 );
                 for (TrackEntity h : hallados) {
+                    if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), sug.artista())) {
+                        continue;
+                    }
                     if (youtubeIdsVistos.add(h.getYoutubeId())) {
                         acumulados.add(h);
                         break;
