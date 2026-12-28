@@ -298,7 +298,7 @@ public class YouTubeDiscoveryService {
             }
         }
 
-        // 2. Traer otros éxitos del MISMO artista que se está escuchando + artistas similares del MISMO estilo
+        // 2. Traer otros éxitos del MISMO artista que se está escuchando + artistas similares DE ESA MISMA SEMILLA
         List<ArtistaSemilla> seleccion = new ArrayList<>();
         if (semillas != null && !semillas.isEmpty()) {
             Categoria catFija = estiloObjetivo;
@@ -306,22 +306,19 @@ public class YouTubeDiscoveryService {
                     .filter(s -> s.categoria() == catFija)
                     .toList();
             List<ArtistaSemilla> fuenteSemillas = !delMismoEstilo.isEmpty() ? delMismoEstilo : semillas;
+            // Nos enfocamos en el artista que está sonando para no mezclar 3 mundos distintos en la misma pantalla
             seleccion.add(fuenteSemillas.get(0));
-            if (fuenteSemillas.size() > 1) {
-                List<ArtistaSemilla> resto = new ArrayList<>(fuenteSemillas.subList(1, fuenteSemillas.size()));
-                Collections.shuffle(resto);
-                for (int i = 0; i < Math.min(2, resto.size()); i++) {
-                    seleccion.add(resto.get(i));
-                }
-            }
         }
+
+        // Si Gemini IA ya devolvió 8+ sugerencias alineadas, solo sumamos hasta 2 hits extra del mismo artista
+        boolean geminiYaCubrio = acumulados.size() >= 8;
 
         Set<String> artistasConsultados = new LinkedHashSet<>();
         for (int idx = 0; idx < seleccion.size(); idx++) {
             ArtistaSemilla semilla = seleccion.get(idx);
             Categoria catSemilla = filtroExplicito != null ? filtroExplicito : semilla.categoria();
 
-            // 2.a Otros éxitos oficiales del PROPIO artista principal (para que sí recomiende temas del mismo artista)
+            // 2.a Otros éxitos oficiales del PROPIO artista principal (validando que el video sea realmente de ese artista)
             if (idx == 0) {
                 List<String> hitsPropios = obtenerTopTitulosArtistaPorNombreDeezer(semilla.nombre(), 4);
                 int propiosAgregados = 0;
@@ -332,11 +329,14 @@ public class YouTubeDiscoveryService {
                     List<TrackEntity> propios = buscarEnYouTubeConRespaldo(
                             semilla.nombre() + " - " + hit + " official",
                             catSemilla,
-                            2,
+                            3,
                             "Más de " + semilla.nombre(),
                             semilla.nombre()
                     );
                     for (TrackEntity p : propios) {
+                        if (!coincideConBusqueda(p.getTitulo(), p.getCanal(), p.getCanal(), semilla.nombre())) {
+                            continue;
+                        }
                         if (youtubeIdsVistos.add(p.getYoutubeId())) {
                             acumulados.add(p);
                             propiosAgregados++;
@@ -347,10 +347,14 @@ public class YouTubeDiscoveryService {
                 }
             }
 
-            // 2.b Artistas similares reales en Deezer manteniendo 100% el estilo objetivo
+            if (geminiYaCubrio) {
+                break;
+            }
+
+            // 2.b Artistas similares reales en Deezer manteniendo 100% el estilo y la onda de la semilla actual
             List<DeezerArtist> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezerObj(semilla.nombre()));
             Collections.shuffle(relacionados);
-            int metaRelacionados = seleccion.size() == 1 ? 10 : 5;
+            int metaRelacionados = 10;
             int tomados = 0;
             for (DeezerArtist rel : relacionados) {
                 if (!artistasConsultados.add(rel.name().toLowerCase(Locale.ROOT))) continue;
@@ -362,7 +366,6 @@ public class YouTubeDiscoveryService {
                         : rel.name() + " official video";
 
                 Categoria catDetectada = detectarCategoria(rel.name(), hit == null ? "" : hit, null);
-                // Si el artista relacionado tiene un estilo opuesto (ej. Phonk vs Pop), mantenemos coherencia con catSemilla
                 Categoria catFinal = (filtroExplicito != null) ? filtroExplicito : catSemilla;
                 if (catDetectada != null && !esEstiloCompatible(catSemilla, catDetectada)) {
                     continue;
@@ -371,11 +374,14 @@ public class YouTubeDiscoveryService {
                 List<TrackEntity> hallados = buscarEnYouTubeConRespaldo(
                         query,
                         catFinal,
-                        2,
+                        3,
                         "Porque escuchás " + semilla.nombre(),
                         rel.name()
                 );
                 for (TrackEntity h : hallados) {
+                    if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), rel.name())) {
+                        continue;
+                    }
                     if (youtubeIdsVistos.add(h.getYoutubeId())) {
                         acumulados.add(h);
                         tomados++;

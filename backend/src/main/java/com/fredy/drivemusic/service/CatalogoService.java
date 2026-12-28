@@ -99,7 +99,7 @@ public class CatalogoService {
         ejecutarSqlSeguro("ALTER TABLE tracks DROP CONSTRAINT IF EXISTS tracks_categoria_check");
         ejecutarSqlSeguro("ALTER TABLE interacciones DROP CONSTRAINT IF EXISTS interacciones_tipo_check");
         ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%kehlani%' OR LOWER(artista) LIKE '%miguel%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%') AND categoria = 'DRIFT_PHONK'");
-        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'MIX_URBANO' WHERE (LOWER(artista) LIKE '%bad bunny%' OR LOWER(artista) LIKE '%50 cent%' OR LOWER(artista) LIKE '%akon%' OR LOWER(artista) LIKE '%karol g%' OR LOWER(artista) LIKE '%feid%' OR LOWER(artista) LIKE '%daddy yankee%') AND categoria IN ('DRIFT_PHONK', 'PHONK_HOUSE')");
+        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'MIX_URBANO' WHERE (LOWER(artista) LIKE '%bad bunny%' OR LOWER(artista) LIKE '%50 cent%' OR LOWER(artista) LIKE '%akon%' OR LOWER(artista) LIKE '%karol g%' OR LOWER(artista) LIKE '%feid%' OR LOWER(artista) LIKE '%young miko%' OR LOWER(artista) LIKE '%rauw alejandro%' OR LOWER(artista) LIKE '%j balvin%' OR LOWER(artista) LIKE '%maluma%' OR LOWER(artista) LIKE '%ozuna%' OR LOWER(artista) LIKE '%myke towers%' OR LOWER(artista) LIKE '%quevedo%' OR LOWER(artista) LIKE '%bizarrap%' OR LOWER(artista) LIKE '%duki%' OR LOWER(artista) LIKE '%peso pluma%' OR LOWER(artista) LIKE '%anuel%' OR LOWER(artista) LIKE '%daddy yankee%' OR LOWER(artista) LIKE '%don omar%' OR LOWER(artista) LIKE '%nicky jam%' OR LOWER(artista) LIKE '%arcangel%' OR LOWER(titulo) LIKE '%classy 101%' OR LOWER(titulo) LIKE '%rauw alejandro%') AND categoria IN ('POP', 'DRIFT_PHONK', 'PHONK_HOUSE')");
         // Limpieza segura de ruido (temas navideños, mixes de 1 hora y streams RSS que entraron por error y NO tienen Me gusta)
         ejecutarSqlSeguro("""
                 DELETE FROM tracks
@@ -108,10 +108,14 @@ public class CatalogoService {
                     LOWER(titulo) LIKE '%christmas%'
                     OR LOWER(titulo) LIKE '%xmas%'
                     OR LOWER(titulo) LIKE '%villancico%'
+                    OR LOWER(titulo) LIKE '%santa claus%'
+                    OR LOWER(titulo) LIKE '%first noel%'
                     OR LOWER(titulo) LIKE '%greatest hits mix%'
                     OR LOWER(titulo) LIKE '%top 20 songs%'
                     OR LOWER(titulo) LIKE '%start studying now%'
                     OR LOWER(titulo) LIKE '%fireplace%'
+                    OR LOWER(titulo) LIKE '%el hombre del saco%'
+                    OR (LOWER(artista) LIKE '%feid%' AND LOWER(titulo) LIKE '%rauw alejandro%')
                   )
                 """);
         ejecutarSqlSeguro("DELETE FROM interacciones a USING interacciones b WHERE a.id < b.id AND a.usuario_id = b.usuario_id AND a.track_id = b.track_id AND a.tipo = 'LIKE' AND b.tipo = 'LIKE'");
@@ -972,7 +976,25 @@ public class CatalogoService {
 
         String claveArtista = claveArtistaPrincipal(track.getArtista());
         int bonoEstiloActivo = (estiloActivo != null && track.getCategoria() == estiloActivo) ? 1400 : 0;
-        int bonoMismoArtista = (claveArtistaActual != null && claveArtistaActual.equals(claveArtista)) ? 115 : 0;
+        int bonoMismoArtista = (claveArtistaActual != null && claveArtistaActual.equals(claveArtista)) ? 260 : 0;
+
+        // Prioridad fuerte a recomendaciones curadas DIRECTAMENTE para la canción/artista que suena (Gemini IA o Deezer de la misma semilla)
+        int bonoContextoCurado = 0;
+        String etLower = track.getEtiqueta() == null ? "" : track.getEtiqueta().toLowerCase(Locale.ROOT).trim();
+        if (claveArtistaActual != null && !claveArtistaActual.isBlank()) {
+            if (etLower.startsWith("gemini ia")) {
+                bonoContextoCurado += 420;
+            } else if (etLower.startsWith("más de ") || etLower.startsWith("porque escuchás ") || etLower.startsWith("similar a ")) {
+                if (etLower.contains(claveArtistaActual)) {
+                    bonoContextoCurado += etLower.startsWith("más de ") ? 340 : 310;
+                } else {
+                    // Evitar que semillas viejas distintas (ej. Miley Cyrus o Feid) tapen la onda de Michael Jackson
+                    bonoContextoCurado -= 220;
+                }
+            }
+        } else if (etLower.startsWith("gemini ia")) {
+            bonoContextoCurado += 220;
+        }
 
         // Sin el antiguo tope de Math.min(afinidad, 10) para respetar la proporción real de gustos (ej. POP +30 vs PHONK +12)
         int pesoCategoria = perfil.obtenerAfinidad(track.getCategoria()) * 5;
@@ -980,13 +1002,14 @@ public class CatalogoService {
         int pesoArtista = Math.min(afinidadArtista.getOrDefault(claveArtista, 0), 24) * 6;
         int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
         int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 160 : 0;
-        int variacionViva = aplicarVariacionViva ? ThreadLocalRandom.current().nextInt(0, 44) : 0;
+        int variacionViva = aplicarVariacionViva ? ThreadLocalRandom.current().nextInt(0, 36) : 0;
         int penalizacionRotacion = rotarIds.contains(track.getId()) ? -950 : 0;
         int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;
 
         return track.getPuntajeBase()
                 + bonoEstiloActivo
                 + bonoMismoArtista
+                + bonoContextoCurado
                 + pesoCategoria
                 + pesoReciente
                 + pesoArtista

@@ -1,6 +1,8 @@
 package com.fredy.drivemusic.service;
 
 import com.fredy.drivemusic.model.Categoria;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -11,9 +13,11 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,10 +25,12 @@ import java.util.regex.Pattern;
 /**
  * Integración opcional y 100% gratuita ($0/mes) con Google Gemini API (Google AI Studio Free Tier).
  * Si GEMINI_API_KEY no está configurada o alcanza el límite diario gratuito (HTTP 429),
- * devuelve lista vacía sin lanzar error para que el sistema haga fallback transparente a Deezer + YouTube.
+ * devuelve lista vacía sin romper el flujo para hacer fallback transparente a Deezer + YouTube.
  */
 @Service
 public class GeminiCuratorService {
+
+    private static final Logger log = LoggerFactory.getLogger(GeminiCuratorService.class);
 
     public record SugerenciaIa(String artista, String cancion, String motivo) {}
 
@@ -51,10 +57,10 @@ public class GeminiCuratorService {
                 : modeloPrimario.trim();
 
         HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(4))
+                .connectTimeout(Duration.ofSeconds(5))
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(Duration.ofSeconds(7));
+        factory.setReadTimeout(Duration.ofSeconds(12));
 
         this.geminiClient = RestClient.builder()
                 .baseUrl("https://generativelanguage.googleapis.com")
@@ -67,7 +73,8 @@ public class GeminiCuratorService {
     }
 
     /**
-     * Recomienda canciones reales 100% alineadas con la canción que está sonando y los gustos del usuario.
+     * Recomienda canciones reales alineadas con la canción que está sonando, su época y energía exacta,
+     * teniendo en cuenta también los artistas que le gustan al usuario.
      */
     public List<SugerenciaIa> curarParaCancionActual(
             String artistaActual,
@@ -79,7 +86,9 @@ public class GeminiCuratorService {
         }
 
         String artistaBase = (artistaActual == null || artistaActual.isBlank()) ? "Varios" : artistaActual.trim();
-        String cacheKey = "rec:" + artistaBase.toLowerCase(Locale.ROOT) + ":" + estiloObjetivo;
+        String tituloBase = (tituloActual == null || tituloActual.isBlank()) ? artistaBase : tituloActual.trim();
+        String cacheKey = "rec:" + artistaBase.toLowerCase(Locale.ROOT) + ":"
+                + tituloBase.toLowerCase(Locale.ROOT) + ":" + estiloObjetivo;
         List<SugerenciaIa> enCache = leerCache(cacheKey);
         if (enCache != null) {
             return enCache;
@@ -90,23 +99,27 @@ public class GeminiCuratorService {
                 : String.join(", ", artistasFavoritos.stream().limit(5).toList());
 
         String prompt = """
-                Actuá como curador musical experto.
-                El usuario está escuchando "%s" de "%s" (estilo %s) y sus artistas favoritos son: %s.
-                Sugerí 6 canciones oficiales reales que mantengan 100%% ese mismo estilo, época o energía:
+                Actuá como DJ y curador musical experto.
+                El usuario está escuchando "%s" de "%s" (estilo: %s).
+                Otros artistas que suele marcar con Me gusta: %s.
+                Sugerí exactamente 10 canciones oficiales reales que suenen MUY bien después de "%s":
                 - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s").
-                - Incluí 4 éxitos de artistas muy afines a "%s" dentro del estilo %s.
+                - Incluí 8 éxitos icónicos o muy afines en ritmo, época y onda a "%s" de "%s" (sin mezclar reggaetón/urbano con pop ochentoso, ni bandas sonoras infantiles, ni canciones menores de relleno).
+                - Cada artista distinto (excepto los 2 de "%s").
                 - Prohibido temas navideños, compilados de 1 hora, karaoke o covers.
                 Respondé ÚNICAMENTE un arreglo JSON válido con este formato exacto:
-                [{"artista":"Nombre","cancion":"Título","motivo":"Breve razón en español (máx 36 caracteres)"}]
+                [{"artista":"Nombre","cancion":"Título","motivo":"Razón corta en español (máx 34 caracteres)"}]
                 """.formatted(
-                limpiarComillas(tituloActual),
+                limpiarComillas(tituloBase),
                 limpiarComillas(artistaBase),
                 descripcionEstilo(estiloObjetivo),
                 limpiarComillas(favs),
+                limpiarComillas(tituloBase),
                 limpiarComillas(artistaBase),
-                limpiarComillas(tituloActual),
+                limpiarComillas(tituloBase),
+                limpiarComillas(tituloBase),
                 limpiarComillas(artistaBase),
-                descripcionEstilo(estiloObjetivo)
+                limpiarComillas(artistaBase)
         );
 
         List<SugerenciaIa> resultado = consultarGemini(prompt);
@@ -124,7 +137,6 @@ public class GeminiCuratorService {
             return List.of();
         }
         String limpia = consulta.trim();
-        // Solo invocamos IA en búsquedas descriptivas (3+ palabras) para que nombres directos respondan en <300ms
         if (limpia.split("\\s+").length < 3) {
             return List.of();
         }
@@ -150,12 +162,21 @@ public class GeminiCuratorService {
     }
 
     private List<SugerenciaIa> consultarGemini(String prompt) {
-        List<String> modelos = List.of(modeloPrimario, "gemini-2.0-flash");
+        Set<String> modelos = new LinkedHashSet<>();
+        modelos.add(modeloPrimario);
+        modelos.add("gemini-2.5-flash-lite");
+        modelos.add("gemini-2.0-flash");
+
         for (String mod : modelos) {
             try {
+                boolean soportaThinkingConfig = mod.contains("2.5");
+                GenerationConfig config = soportaThinkingConfig
+                        ? new GenerationConfig("application/json", 0.5, 2048, new ThinkingConfig(0))
+                        : new GenerationConfig("application/json", 0.5, 2048, null);
+
                 GeminiRequest req = new GeminiRequest(
                         List.of(new Content(List.of(new Part(prompt)))),
-                        new GenerationConfig("application/json", 0.45, 650)
+                        config
                 );
 
                 GeminiResponse resp = geminiClient.post()
@@ -168,10 +189,12 @@ public class GeminiCuratorService {
                 String texto = extraerTextoRespuesta(resp);
                 List<SugerenciaIa> parseadas = parsearSugerenciasJson(texto);
                 if (!parseadas.isEmpty()) {
+                    log.info("Gemini IA ({}) devolvió {} sugerencias", mod, parseadas.size());
                     return parseadas;
                 }
-            } catch (Exception ignored) {
-                // Si el modelo primario da 404/429 probamos el fallback o devolvemos vacío sin romper el flujo
+                log.warn("Gemini IA ({}) respondió vacío o JSON no parseable", mod);
+            } catch (Exception ex) {
+                log.warn("Fallo al consultar Gemini IA ({}): {}", mod, ex.getClass().getSimpleName());
             }
         }
         return List.of();
@@ -249,7 +272,13 @@ public class GeminiCuratorService {
 
     private record Part(String text) {}
 
-    private record GenerationConfig(String responseMimeType, double temperature, int maxOutputTokens) {}
+    private record ThinkingConfig(int thinkingBudget) {}
+
+    private record GenerationConfig(
+            String responseMimeType,
+            double temperature,
+            int maxOutputTokens,
+            ThinkingConfig thinkingConfig) {}
 
     private record GeminiResponse(List<Candidate> candidates) {}
 

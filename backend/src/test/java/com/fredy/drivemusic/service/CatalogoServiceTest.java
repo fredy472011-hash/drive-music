@@ -326,4 +326,19 @@ class CatalogoServiceTest {
         assertEquals(12, top12Phonk.size());
         assertTrue(top12Phonk.stream().allMatch(t -> t.categoria() == Categoria.DRIFT_PHONK));
     }
+
+    @Test
+    void priorizaCuraduriaGeminiYSemillaActualSobreSemillasViejasDistintas() {
+        trackRepository.save(new TrackEntity("mj-now", "mjNow000001", "Michael Jackson - Beat It", "Michael Jackson", "VEVO", Categoria.POP, "Resultado de búsqueda", 14, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("ia-1", "ia000000001", "Prince - Kiss", "Prince", "VEVO", Categoria.POP, "Gemini IA · Funk pop 80s", 13, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("mj-sim", "ms000000001", "Lionel Richie - All Night Long", "Lionel Richie", "VEVO", Categoria.POP, "Porque escuchás Michael Jackson", 13, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("miley-old", "mo000000001", "Taylor Swift - Blank Space", "Taylor Swift", "VEVO", Categoria.POP, "Porque escuchás Miley Cyrus", 14, "YOUTUBE_API"));
+
+        EstadoRecomendacion estado = service.obtenerEstado("fredy-ia", null, "mj-now");
+        var top3 = estado.cola().stream().filter(t -> !t.id().equals("mj-now")).limit(3).toList();
+
+        assertEquals("ia-1", top3.get(0).id());
+        assertEquals("mj-sim", top3.get(1).id());
+        assertEquals("miley-old", top3.get(2).id());
+    }
 }
