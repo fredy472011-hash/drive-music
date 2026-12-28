@@ -10,6 +10,7 @@ import {
   votarTrack,
 } from './api/tracksApi';
 import AddTrackForm from './components/AddTrackForm';
+import BrandLogo from './components/BrandLogo';
 import CategoryFilter from './components/CategoryFilter';
 import PlayerBar from './components/PlayerBar';
 import TasteProfile from './components/TasteProfile';
@@ -724,11 +725,7 @@ export default function App() {
       />
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <svg className="brand-logo" viewBox="0 0 32 32" aria-hidden="true">
-            <rect width="32" height="32" rx="8" fill="#070709" />
-            <circle cx="16" cy="16" r="11" fill="#ef233c" opacity="0.22" />
-            <polygon points="13,10 23,16 13,22" fill="#ef233c" />
-          </svg>
+          <BrandLogo className="brand-logo" />
           <div>
             <h1>Drive Music</h1>
             <span className="brand-sub">Tu radio inteligente</span>
@@ -1253,11 +1250,7 @@ export default function App() {
 
           <footer className="app-footer" aria-label="Pie de página">
             <div className="app-footer-brand">
-              <svg className="app-footer-icon" viewBox="0 0 32 32" aria-hidden="true">
-                <rect width="32" height="32" rx="8" fill="#070709" />
-                <circle cx="16" cy="16" r="11" fill="#ef233c" opacity="0.22" />
-                <polygon points="13,10 23,16 13,22" fill="#ef233c" />
-              </svg>
+              <BrandLogo className="app-footer-icon" />
               <span className="app-footer-name">Drive Music</span>
               <span className="app-footer-sep" aria-hidden="true">·</span>
               <span className="app-footer-copy">Tu radio inteligente · {new Date().getFullYear()}</span>

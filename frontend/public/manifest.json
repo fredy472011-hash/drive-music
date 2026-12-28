@@ -4,8 +4,8 @@
   "description": "Tu radio musical inteligente con recomendaciones según tus gustos.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#070709",
-  "theme_color": "#ef233c",
+  "background_color": "#06070d",
+  "theme_color": "#6366f1",
   "icons": [
     {
       "src": "/favicon.svg",
