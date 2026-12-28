@@ -605,7 +605,7 @@ public class CatalogoService {
             }
         }
 
-        List<TrackEscuchadaDto> topEscuchadas = construirTopEscuchadas(tiempos, tracksPorId, bloqueados, 5);
+        List<TrackEscuchadaDto> topEscuchadas = construirTopEscuchadas(tiempos, tracksPorId, bloqueados, 12);
         long minutosEscuchadosTotales = segundosTotales / 60L;
 
         Map<String, Integer> afinidadArtista = calcularAfinidadPorArtista(todos, interacciones);
@@ -1267,7 +1267,8 @@ public class CatalogoService {
                 track.getArtista(),
                 track.getYoutubeId(),
                 registro.getSegundosEscuchados(),
-                registro.getReproducciones()
+                registro.getReproducciones(),
+                track.getCategoria()
         );
     }
 

@@ -6,6 +6,16 @@ public record TrackEscuchadaDto(
         String artista,
         String youtubeId,
         long segundosEscuchados,
-        int reproducciones
+        int reproducciones,
+        Categoria categoria
 ) {
+    public TrackEscuchadaDto(
+            String id,
+            String titulo,
+            String artista,
+            String youtubeId,
+            long segundosEscuchados,
+            int reproducciones) {
+        this(id, titulo, artista, youtubeId, segundosEscuchados, reproducciones, Categoria.POP);
+    }
 }

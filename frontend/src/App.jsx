@@ -15,6 +15,7 @@ import BrandLogo from './components/BrandLogo';
 import CategoryFilter from './components/CategoryFilter';
 import PlayerBar from './components/PlayerBar';
 import TasteProfile from './components/TasteProfile';
+import TopListenedView from './components/TopListenedView';
 import TrackGrid from './components/TrackGrid';
 import YouTubePlayer from './components/YouTubePlayer';
 
@@ -78,8 +79,9 @@ function formatearTiempo(seg) {
 }
 
 export default function App() {
-  const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos'
+  const [vista, setVista] = useState('inicio'); // 'inicio' | 'favoritos' | 'escuchadas'
   const [categoria, setCategoria] = useState('');
+  const [categoriaFav, setCategoriaFav] = useState('');
   const [modoAnimo, setModoAnimo] = useState('');
   const [estado, setEstado] = useState(leerEstadoCache);
   const [auth, setAuth] = useState({
@@ -112,6 +114,7 @@ export default function App() {
 
   const playerRef = useRef(null);
   const heroSectionRef = useRef(null);
+  const catalogSectionRef = useRef(null);
   const searchInputRef = useRef(null);
   const likesEnVueloRef = useRef(new Set());
   const ultimoContadoRef = useRef(null);
@@ -199,6 +202,32 @@ export default function App() {
     }
   }, [estado.actual?.id]);
 
+  const aplicarEscuchaEnEstado = useCallback((dto) => {
+    if (!dto || !dto.id) return;
+    setEstado((prev) => {
+      const actuales = Array.isArray(prev.topEscuchadas) ? prev.topEscuchadas : [];
+      const existe = actuales.some((t) => t.id === dto.id);
+      const mezcladas = existe
+        ? actuales.map((t) => (t.id === dto.id ? { ...t, ...dto } : t))
+        : [...actuales, dto];
+      const ordenadas = [...mezcladas]
+        .sort((a, b) => (b.segundosEscuchados || 0) - (a.segundosEscuchados || 0))
+        .slice(0, 12);
+      const sumaSegundos = ordenadas.reduce(
+        (acc, t) => acc + Math.max(0, t.segundosEscuchados || 0),
+        0
+      );
+      return {
+        ...prev,
+        topEscuchadas: ordenadas,
+        minutosEscuchadosTotales: Math.max(
+          prev.minutosEscuchadosTotales || 0,
+          Math.floor(sumaSegundos / 60)
+        ),
+      };
+    });
+  }, []);
+
   const enviarEscuchaPendiente = useCallback((completa = false, trackIdForzado = null) => {
     const acc = escuchaAccRef.current;
     const targetId = trackIdForzado || acc.trackId;
@@ -210,7 +239,11 @@ export default function App() {
     if (enteros < 1) {
       if (completa && mismoTrack) {
         acc.segundos = 0;
-        registrarEscucha(targetId, 1, true).catch(() => {});
+        registrarEscucha(targetId, 1, true)
+          .then((dto) => {
+            if (dto) aplicarEscuchaEnEstado(dto);
+          })
+          .catch(() => {});
       }
       return;
     }
@@ -221,8 +254,12 @@ export default function App() {
       acc.segundos = Math.max(0, acc.segundos - enteros);
     }
 
-    registrarEscucha(targetId, Math.min(120, enteros), completa).catch(() => {});
-  }, []);
+    registrarEscucha(targetId, Math.min(120, enteros), completa)
+      .then((dto) => {
+        if (dto) aplicarEscuchaEnEstado(dto);
+      })
+      .catch(() => {});
+  }, [aplicarEscuchaEnEstado]);
 
   const actualTrackId = estado.actual?.id;
   useEffect(() => {
@@ -382,6 +419,7 @@ export default function App() {
         const candidatos = [
           prev.actual,
           ...(prev.cola || []),
+          ...(prev.topEscuchadas || []),
           ...(busquedaActiva?.resultados || []),
         ].filter(Boolean);
         const hallado = candidatos.find((t) => t.id === targetId);
@@ -451,6 +489,7 @@ export default function App() {
         ...(busquedaActiva?.resultados || []),
         ...(estado.cola || []),
         ...(estado.favoritos || []),
+        ...(estado.topEscuchadas || []),
       ];
       const trackElegido = pool.find((t) => t.id === id);
 
@@ -495,7 +534,7 @@ export default function App() {
         }
       });
     },
-    [busquedaActiva, estado.cola, estado.favoritos, estado.actual, categoria, cargarEstado]
+    [busquedaActiva, estado.cola, estado.favoritos, estado.topEscuchadas, estado.actual, categoria, cargarEstado]
   );
 
   function cambiarCategoria(nuevaCat) {
@@ -581,13 +620,25 @@ export default function App() {
 
   const listaVisible = useMemo(() => {
     if (vista === 'favoritos') {
-      return estado.favoritos || [];
+      const favs = estado.favoritos || [];
+      return categoriaFav ? favs.filter((t) => t.categoria === categoriaFav) : favs;
     }
     if (busquedaActiva) {
       return busquedaActiva.resultados || [];
     }
     return verTodos ? colaFiltradaInicio : colaFiltradaInicio.slice(0, 12);
-  }, [vista, busquedaActiva, colaFiltradaInicio, estado.favoritos, verTodos]);
+  }, [vista, busquedaActiva, colaFiltradaInicio, estado.favoritos, categoriaFav, verTodos]);
+
+  function reproducirFavoritoAleatorio() {
+    const base = listaVisible.length > 0 ? listaVisible : estado.favoritos || [];
+    if (base.length === 0) return;
+    const candidatos = base.filter((t) => t.id !== estado.actual?.id);
+    const pool = candidatos.length > 0 ? candidatos : base;
+    const elegido = pool[Math.floor(Math.random() * pool.length)];
+    if (elegido) {
+      elegirCancion(elegido.id);
+    }
+  }
 
   async function manejarDescubrir() {
     if (descubriendo) return;
@@ -819,22 +870,44 @@ export default function App() {
               cargarEstado(categoria, estado.actual?.id, false);
             }}
           >
-            Inicio · Para vos
+            <span className="nav-label-full">Inicio · Para vos</span>
+            <span className="nav-label-short">Inicio</span>
           </button>
           <button
             type="button"
             className={`nav-btn ${vista === 'favoritos' ? 'nav-btn--active' : ''}`}
-            onClick={() => setVista('favoritos')}
+            onClick={() => {
+              setVista('favoritos');
+              if (window.innerWidth <= 900) {
+                setTimeout(() => catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+              }
+            }}
           >
             <span>Me gustaron</span>
             <span className="nav-count">{estado.favoritos?.length ?? 0}</span>
           </button>
           <button
             type="button"
+            className={`nav-btn ${vista === 'escuchadas' ? 'nav-btn--active' : ''}`}
+            onClick={() => {
+              setVista('escuchadas');
+              if (window.innerWidth <= 900) {
+                setTimeout(() => catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+              }
+            }}
+          >
+            <span>Más escuchadas</span>
+            {estado.topEscuchadas?.length > 0 ? (
+              <span className="nav-count">{estado.topEscuchadas.length}</span>
+            ) : null}
+          </button>
+          <button
+            type="button"
             className="nav-btn"
             onClick={() => setMostrarAgregar((v) => !v)}
           >
-            + Agregar link de YouTube
+            <span className="nav-label-full">+ Agregar link de YouTube</span>
+            <span className="nav-label-short">+ Agregar</span>
           </button>
         </nav>
 
@@ -1238,14 +1311,16 @@ export default function App() {
             </section>
           ) : null}
 
-          <section className="catalog-section">
+          <section ref={catalogSectionRef} className="catalog-section">
             <div className="section-head">
               <h3>
-                {vista === 'favoritos'
-                  ? 'Tus canciones favoritas'
-                  : busquedaActiva
-                    ? `Resultados para "${busquedaActiva.termino}"`
-                    : 'Canciones nuevas para vos'}
+                {vista === 'escuchadas'
+                  ? 'Tus canciones más escuchadas'
+                  : vista === 'favoritos'
+                    ? 'Tus canciones favoritas'
+                    : busquedaActiva
+                      ? `Resultados para "${busquedaActiva.termino}"`
+                      : 'Canciones nuevas para vos'}
               </h3>
               <div className="section-head-right">
                 {vista === 'inicio' && busquedaActiva ? (
@@ -1262,7 +1337,22 @@ export default function App() {
                     ← Volver a recomendaciones
                   </button>
                 ) : null}
-                <span className="section-count">{listaVisible.length} temas</span>
+                {vista === 'favoritos' && (estado.favoritos?.length || 0) > 1 ? (
+                  <button
+                    type="button"
+                    className="btn-dark btn-shuffle-favs"
+                    onClick={reproducirFavoritoAleatorio}
+                    title="Reproducir un tema al azar de tus Me gusta"
+                  >
+                    🔀 Aleatorio
+                  </button>
+                ) : null}
+                <span className="section-count">
+                  {vista === 'escuchadas'
+                    ? estado.topEscuchadas?.length || 0
+                    : listaVisible.length}{' '}
+                  temas
+                </span>
               </div>
             </div>
 
@@ -1293,7 +1383,32 @@ export default function App() {
               </>
             ) : null}
 
-            {cargando && !actual ? (
+            {vista === 'favoritos' && (estado.favoritos?.length || 0) > 0 ? (
+              <CategoryFilter
+                activa={categoriaFav}
+                afinidad={estado.afinidad}
+                onSelect={setCategoriaFav}
+              />
+            ) : null}
+
+            {vista === 'escuchadas' ? (
+              <TopListenedView
+                topEscuchadas={estado.topEscuchadas || []}
+                minutosEscuchadosTotales={estado.minutosEscuchadosTotales || 0}
+                totalFavoritos={estado.favoritos?.length ?? 0}
+                temasSesion={temasSesion}
+                afinidad={estado.afinidad || {}}
+                artistasFavoritos={estado.artistasFavoritos || []}
+                actualId={actual?.id}
+                reproduciendo={reproduciendo}
+                favoritosIds={favoritosIds}
+                onElegir={elegirCancion}
+                onLike={(id) => manejarToggleLike(id)}
+                onBuscarArtista={buscarArtistaRapido}
+                onIrInicio={() => setVista('inicio')}
+                onIrFavoritos={() => setVista('favoritos')}
+              />
+            ) : cargando && !actual ? (
               <div className="track-grid" aria-label="Cargando recomendaciones">
                 {Array.from({ length: 8 }).map((_, idx) => (
                   <div key={idx} className="track-card track-card--skeleton" aria-hidden="true">
