@@ -58,7 +58,7 @@ public class YouTubeDiscoveryService {
 
     private static final List<String> PALABRAS_BLOQUEADAS = List.of(
             "#shorts", "1 hour", "2 hours", "3 hours", "10 hours",
-            "full album", "greatest hits mix", "top 20 songs", "top 50",
+            "full album", "greatest hits mix", "audio jukebox", "jukebox", "nonstop", "top 20 songs", "top 50",
             "reaction", "tutorial", "karaoke", "type beat",
             "christmas", "xmas", "navidad", "villancico", "holiday",
             "santa claus", "kissing santa", "first noel", "first noël", "jingle bells", "silent night",

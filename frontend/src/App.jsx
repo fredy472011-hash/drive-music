@@ -52,6 +52,7 @@ const ESTADO_VACIO = {
   artistasFavoritos: [],
   totalCatalogo: 0,
   usaYoutubeApi: false,
+  usaGeminiIa: false,
   minutosEscuchadosTotales: 0,
   topEscuchadas: [],
 };
@@ -86,9 +87,23 @@ function mezclarMetadataSinPisarActual(prev, data) {
     artistasFavoritos: data.artistasFavoritos,
     totalCatalogo: data.totalCatalogo,
     usaYoutubeApi: data.usaYoutubeApi,
+    usaGeminiIa: data.usaGeminiIa,
     minutosEscuchadosTotales: data.minutosEscuchadosTotales,
     topEscuchadas: data.topEscuchadas,
   };
+}
+
+function necesitaRecargaRecomendaciones(cola, actualId, catObjetivo, usaGeminiIa) {
+  const delEstilo = (cola || []).filter(
+    (t) => t.id !== actualId && (!catObjetivo || t.categoria === catObjetivo)
+  );
+  if (delEstilo.length < 10) return true;
+  if (!usaGeminiIa) return false;
+  const top12 = delEstilo.slice(0, 12);
+  const geminiEnTop12 = top12.filter((t) =>
+    (t.etiqueta || '').toLowerCase().startsWith('gemini ia')
+  ).length;
+  return geminiEnTop12 < 4;
 }
 
 export default function App() {
@@ -135,6 +150,7 @@ export default function App() {
   const erroresSeguidosRef = useRef(0);
   const ultimoAutoSkipTsRef = useRef(0);
   const autoDescubriendoRef = useRef(false);
+  const ultimoAutoDescubrirTsRef = useRef(0);
   const escuchaAccRef = useRef({ trackId: null, segundos: 0 });
   const seleccionSeqRef = useRef(0);
 
@@ -155,6 +171,7 @@ export default function App() {
           artistasFavoritos: estado.artistasFavoritos || [],
           totalCatalogo: estado.totalCatalogo || 0,
           usaYoutubeApi: Boolean(estado.usaYoutubeApi),
+          usaGeminiIa: Boolean(estado.usaGeminiIa),
           minutosEscuchadosTotales: estado.minutosEscuchadosTotales || 0,
           topEscuchadas: estado.topEscuchadas || [],
         })
@@ -201,6 +218,41 @@ export default function App() {
         !ultimoContadoRef.current
       ) {
         ultimoContadoRef.current = estadoData.actual.id;
+      }
+
+      const idActivo = idPrevio || estadoData?.actual?.id;
+      const catActiva = estadoActualRef.current?.categoria || estadoData?.actual?.categoria;
+      if (
+        seleccionSeqRef.current === seq &&
+        idActivo &&
+        !autoDescubriendoRef.current &&
+        necesitaRecargaRecomendaciones(
+          estadoData?.cola,
+          idActivo,
+          catActiva,
+          Boolean(estadoData?.usaGeminiIa)
+        )
+      ) {
+        autoDescubriendoRef.current = true;
+        ultimoAutoDescubrirTsRef.current = Date.now();
+        descubrirVideos('', '', idActivo)
+          .then((res) => {
+            if (res?.nuevosAgregados > 0 && res.estado) {
+              setEstado((prev) => {
+                if (seleccionSeqRef.current !== seq) {
+                  return mezclarMetadataSinPisarActual(prev, res.estado);
+                }
+                return {
+                  ...res.estado,
+                  actual: prev.actual || res.estado.actual,
+                };
+              });
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            autoDescubriendoRef.current = false;
+          });
       }
     } catch (err) {
       if (!estadoActualRef.current) {
@@ -461,14 +513,24 @@ export default function App() {
           setOffsetSiguiente(0);
         }
 
+        const trackRef = proximoElegido || nuevoEstado.actual;
+        const catRef = categoria || trackRef?.categoria;
+        const ahoraMs = Date.now();
         if (
           seleccionSeqRef.current === miSeq &&
           (esFinDeCancion || cambiaCancion) &&
-          nuevoEstado.cola.length < 18 &&
-          !autoDescubriendoRef.current
+          !autoDescubriendoRef.current &&
+          ahoraMs - ultimoAutoDescubrirTsRef.current >= 22000 &&
+          necesitaRecargaRecomendaciones(
+            nuevoEstado.cola,
+            trackRef?.id,
+            catRef,
+            nuevoEstado.usaGeminiIa
+          )
         ) {
           autoDescubriendoRef.current = true;
-          descubrirVideos(categoria, '', (proximoElegido || nuevoEstado.actual)?.id)
+          ultimoAutoDescubrirTsRef.current = ahoraMs;
+          descubrirVideos(categoria, '', trackRef?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => {
@@ -533,8 +595,20 @@ export default function App() {
           cola: prev.cola && prev.cola.length > 0 ? prev.cola : nuevoEstado.cola,
         }));
 
-        if (tipo === 'LIKE' && nuevoEstado.cola.length < 15 && !autoDescubriendoRef.current) {
+        const ahoraLikeMs = Date.now();
+        if (
+          tipo === 'LIKE' &&
+          !autoDescubriendoRef.current &&
+          ahoraLikeMs - ultimoAutoDescubrirTsRef.current >= 22000 &&
+          necesitaRecargaRecomendaciones(
+            nuevoEstado.cola,
+            estado.actual?.id,
+            categoria || estado.actual?.categoria,
+            nuevoEstado.usaGeminiIa
+          )
+        ) {
           autoDescubriendoRef.current = true;
+          ultimoAutoDescubrirTsRef.current = ahoraLikeMs;
           descubrirVideos(categoria, '', estado.actual?.id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
@@ -639,12 +713,19 @@ export default function App() {
       cargarEstado(categoria, id, false, miSeq).then((data) => {
         if (seleccionSeqRef.current !== miSeq) return;
         const catElegida = trackElegido?.categoria || data?.actual?.categoria;
+        const ahoraElegirMs = Date.now();
         if (!catElegida || autoDescubriendoRef.current) return;
-        const delMismoEstilo = (data?.cola || []).filter(
-          (t) => t.id !== id && t.categoria === catElegida
-        ).length;
-        if (delMismoEstilo < 10) {
+        if (
+          ahoraElegirMs - ultimoAutoDescubrirTsRef.current >= 18000 &&
+          necesitaRecargaRecomendaciones(
+            data?.cola,
+            id,
+            catElegida,
+            Boolean(data?.usaGeminiIa ?? estado.usaGeminiIa)
+          )
+        ) {
           autoDescubriendoRef.current = true;
+          ultimoAutoDescubrirTsRef.current = ahoraElegirMs;
           descubrirVideos(categoria || catElegida, '', id)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {

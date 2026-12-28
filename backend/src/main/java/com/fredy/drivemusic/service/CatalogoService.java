@@ -123,10 +123,13 @@ public class CatalogoService {
                     OR LOWER(titulo) LIKE '%on stage%'
                     OR LOWER(titulo) LIKE '%son of man%'
                     OR LOWER(titulo) LIKE '%greatest hits mix%'
+                    OR LOWER(titulo) LIKE '%audio jukebox%'
+                    OR LOWER(titulo) LIKE '%jukebox%'
                     OR LOWER(titulo) LIKE '%top 20 songs%'
                     OR LOWER(titulo) LIKE '%start studying now%'
                     OR LOWER(titulo) LIKE '%fireplace%'
                     OR LOWER(titulo) LIKE '%el hombre del saco%'
+                    OR LOWER(etiqueta) LIKE '%inta eyh%'
                     OR (LOWER(artista) LIKE '%feid%' AND LOWER(titulo) LIKE '%rauw alejandro%')
                   )
                 """);
@@ -1278,7 +1281,7 @@ public class CatalogoService {
         String etLower = track.getEtiqueta() == null ? "" : track.getEtiqueta().toLowerCase(Locale.ROOT).trim();
         if (claveArtistaActual != null && !claveArtistaActual.isBlank()) {
             if (etLower.startsWith("gemini ia")) {
-                bonoContextoCurado += 420;
+                bonoContextoCurado += 560;
             } else if (etLower.startsWith("más de ") || etLower.startsWith("porque escuchás ") || etLower.startsWith("similar a ")) {
                 if (etLower.contains(claveArtistaActual)) {
                     bonoContextoCurado += etLower.startsWith("más de ") ? 340 : 310;
