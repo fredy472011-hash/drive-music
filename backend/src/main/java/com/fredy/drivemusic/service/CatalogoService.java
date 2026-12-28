@@ -104,8 +104,10 @@ public class CatalogoService {
         ejecutarSqlSeguro("ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS afinidad_pop integer DEFAULT 0 NOT NULL");
         ejecutarSqlSeguro("ALTER TABLE tracks DROP CONSTRAINT IF EXISTS tracks_categoria_check");
         ejecutarSqlSeguro("ALTER TABLE interacciones DROP CONSTRAINT IF EXISTS interacciones_tipo_check");
+        ejecutarSqlSeguro("UPDATE tracks SET artista = 'XZEEZ', categoria = 'PHONK_HOUSE' WHERE LOWER(titulo) LIKE '%xzeez%' OR LOWER(artista) LIKE '%xzeez%'");
+        ejecutarSqlSeguro("UPDATE tracks SET artista = REPLACE(artista, ' - Topic', '') WHERE artista LIKE '% - Topic'");
         ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%kehlani%' OR LOWER(artista) LIKE '%miguel%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%') AND categoria = 'DRIFT_PHONK'");
-        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%britney spears%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%' OR LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%madonna%' OR LOWER(artista) LIKE '%george michael%' OR LOWER(artista) LIKE '%bruno mars%' OR LOWER(artista) LIKE '%silk sonic%' OR LOWER(artista) LIKE '%purple disco machine%' OR LOWER(artista) LIKE '%eurythmics%' OR LOWER(artista) LIKE '%janet jackson%' OR LOWER(artista) LIKE '%cyndi lauper%' OR LOWER(artista) LIKE '%prince%' OR LOWER(artista) LIKE '%daft punk%') AND categoria IN ('MIX_URBANO', 'DRIFT_PHONK')");
+        ejecutarSqlSeguro("UPDATE tracks SET categoria = 'POP' WHERE (LOWER(artista) LIKE '%britney spears%' OR LOWER(artista) LIKE '%lady gaga%' OR LOWER(artista) LIKE '%the weeknd%' OR LOWER(artista) LIKE '%dua lipa%' OR LOWER(artista) LIKE '%michael jackson%' OR LOWER(artista) LIKE '%madonna%' OR LOWER(artista) LIKE '%george michael%' OR LOWER(artista) LIKE '%bruno mars%' OR LOWER(artista) LIKE '%silk sonic%' OR LOWER(artista) LIKE '%purple disco machine%' OR LOWER(artista) LIKE '%eurythmics%' OR LOWER(artista) LIKE '%janet jackson%' OR LOWER(artista) LIKE '%cyndi lauper%' OR LOWER(artista) LIKE '%prince%' OR LOWER(artista) LIKE '%daft punk%' OR LOWER(artista) LIKE '%whitney houston%' OR LOWER(artista) LIKE '%rihanna%' OR LOWER(artista) LIKE '%justin timberlake%' OR LOWER(artista) LIKE '%ariana grande%' OR LOWER(artista) LIKE '%harry styles%' OR LOWER(artista) LIKE '%katy perry%' OR LOWER(artista) LIKE '%avril lavigne%' OR LOWER(artista) LIKE '%kesha%' OR LOWER(artista) LIKE '%ke$ha%' OR LOWER(artista) LIKE '%p!nk%' OR LOWER(artista) LIKE '%icona pop%' OR LOWER(artista) LIKE '%maroon 5%') AND categoria IN ('MIX_URBANO', 'DRIFT_PHONK')");
         ejecutarSqlSeguro("UPDATE tracks SET categoria = 'SYNTH_PHONK' WHERE (LOWER(artista) LIKE '%kavinsky%' OR LOWER(artista) LIKE '%the midnight%') AND categoria IN ('MIX_URBANO', 'DRIFT_PHONK')");
         ejecutarSqlSeguro("UPDATE tracks SET categoria = 'MIX_URBANO' WHERE (LOWER(artista) LIKE '%bad bunny%' OR LOWER(artista) LIKE '%50 cent%' OR LOWER(artista) LIKE '%akon%' OR LOWER(artista) LIKE '%karol g%' OR LOWER(artista) LIKE '%feid%' OR LOWER(artista) LIKE '%young miko%' OR LOWER(artista) LIKE '%rauw alejandro%' OR LOWER(artista) LIKE '%j balvin%' OR LOWER(artista) LIKE '%maluma%' OR LOWER(artista) LIKE '%ozuna%' OR LOWER(artista) LIKE '%myke towers%' OR LOWER(artista) LIKE '%quevedo%' OR LOWER(artista) LIKE '%bizarrap%' OR LOWER(artista) LIKE '%duki%' OR LOWER(artista) LIKE '%peso pluma%' OR LOWER(artista) LIKE '%anuel%' OR LOWER(artista) LIKE '%daddy yankee%' OR LOWER(artista) LIKE '%don omar%' OR LOWER(artista) LIKE '%nicky jam%' OR LOWER(artista) LIKE '%arcangel%' OR LOWER(titulo) LIKE '%classy 101%' OR LOWER(titulo) LIKE '%rauw alejandro%') AND categoria IN ('POP', 'DRIFT_PHONK', 'PHONK_HOUSE')");
         // Limpieza segura de ruido (temas navideños, mixes de 1 hora y streams RSS que entraron por error y NO tienen Me gusta)
@@ -121,6 +123,8 @@ public class CatalogoService {
                     OR LOWER(titulo) LIKE '%frosty the snowman%'
                     OR LOWER(titulo) LIKE '%do you hear what i hear%'
                     OR LOWER(titulo) LIKE '%on stage%'
+                    OR LOWER(titulo) LIKE '%(live)%'
+                    OR LOWER(titulo) LIKE '%live from the%'
                     OR LOWER(titulo) LIKE '%son of man%'
                     OR LOWER(titulo) LIKE '%greatest hits mix%'
                     OR LOWER(titulo) LIKE '%audio jukebox%'
@@ -607,6 +611,7 @@ public class CatalogoService {
         Map<Categoria, Long> segundosPorCat = new EnumMap<>(Categoria.class);
         Map<String, Instant> ultimaEscuchaPorTrack = new HashMap<>();
         Map<String, Long> segundosPorTrack = new HashMap<>();
+        Map<String, Integer> reproduccionesPorTrack = new HashMap<>();
         long segundosTotales = 0L;
 
         for (TiempoEscuchaEntity te : tiempos) {
@@ -618,6 +623,9 @@ public class CatalogoService {
                 segundosPorTrack.put(track.getId(), seg);
                 segundosPorArtista.merge(claveArtistaPrincipal(track.getArtista()), seg, Long::sum);
                 segundosPorCat.merge(track.getCategoria(), seg, Long::sum);
+            }
+            if (te.getReproducciones() > 0) {
+                reproduccionesPorTrack.put(track.getId(), te.getReproducciones());
             }
             if (te.getUltimaEscucha() != null) {
                 ultimaEscuchaPorTrack.put(track.getId(), te.getUltimaEscucha());
@@ -666,6 +674,7 @@ public class CatalogoService {
                                     segundosPorCat,
                                     ultimaEscuchaPorTrack,
                                     segundosPorTrack,
+                                    reproduccionesPorTrack,
                                     resumen.dislikesPorArtista(),
                                     resumen.likesPorArtista(),
                                     resumen.skipsPorArtista(),
@@ -743,6 +752,7 @@ public class CatalogoService {
                     segundosPorCat,
                     ultimaEscuchaPorTrack,
                     segundosPorTrack,
+                    reproduccionesPorTrack,
                     resumen.dislikesPorArtista(),
                     resumen.likesPorArtista(),
                     resumen.skipsPorArtista(),
@@ -1261,6 +1271,7 @@ public class CatalogoService {
             Map<Categoria, Long> segundosPorCat,
             Map<String, Instant> ultimaEscuchaPorTrack,
             Map<String, Long> segundosPorTrack,
+            Map<String, Integer> reproduccionesPorTrack,
             Map<String, Integer> dislikesPorArtista,
             Map<String, Integer> likesPorArtista,
             Map<String, Integer> skipsPorArtista,
@@ -1302,10 +1313,11 @@ public class CatalogoService {
         int bonoTiempoCategoria = (int) Math.min(segundosPorCat.getOrDefault(track.getCategoria(), 0L) / 60L, 60L) * 2;
         int penalizacionRecienEscuchada = 0;
         boolean esActual = idActual != null && idActual.equals(track.getId());
-        if (!esActual && segundosPorTrack.getOrDefault(track.getId(), 0L) >= 60L) {
+        if (!esActual && (segundosPorTrack.getOrDefault(track.getId(), 0L) >= 60L
+                || reproduccionesPorTrack.getOrDefault(track.getId(), 0) > 0)) {
             Instant ultima = ultimaEscuchaPorTrack.get(track.getId());
-            if (ultima != null && Duration.between(ultima, ahora).toMinutes() < 20) {
-                penalizacionRecienEscuchada = -180;
+            if (ultima != null && Duration.between(ultima, ahora).toMinutes() < 45) {
+                penalizacionRecienEscuchada = -650;
             }
         }
 

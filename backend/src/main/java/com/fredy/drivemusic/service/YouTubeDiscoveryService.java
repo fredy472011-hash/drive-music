@@ -63,7 +63,8 @@ public class YouTubeDiscoveryService {
             "christmas", "xmas", "navidad", "villancico", "holiday",
             "santa claus", "kissing santa", "first noel", "first noël", "jingle bells", "silent night",
             "frosty the snowman", "do you hear what i hear",
-            "fancam", "live @", "on stage", "full concert", "award show", "rehearsal", "interview",
+            "fancam", "live @", "(live)", "[live]", "live from ", "live performance",
+            "on stage", "full concert", "award show", "rehearsal", "interview",
             "teaser", "trailer", "start studying", "fireplace"
     );
 
@@ -95,6 +96,10 @@ public class YouTubeDiscoveryService {
             "trevor something", "mareux", "mr.kitty", "pastel ghost"
     );
 
+    private static final List<String> ARTISTAS_PHONK_HOUSE_CONOCIDOS = List.of(
+            "xzeez"
+    );
+
     private static final List<String> ARTISTAS_PHONK_CONOCIDOS = List.of(
             "kordhell", "dvrst", "interworld", "hensonn", "kslv", "shadxwbxrn", "moondeity",
             "dxrk", "kaito shoma", "playaphonk", "pharmacist", "freddie dredd", "kute",
@@ -106,6 +111,12 @@ public class YouTubeDiscoveryService {
     private static final Pattern OWNER_PATTERN = Pattern.compile("\"(?:ownerText|longBylineText)\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])+)\"");
     private static final Pattern SIMPLE_TEXT_TIME_PATTERN = Pattern.compile("\"simpleText\":\"([0-9]+:[0-9:]+)\"");
     private static final Pattern SIMPLE_TEXT_ANY_PATTERN = Pattern.compile("\"simpleText\":\"((?:\\\\.|[^\"\\\\])+)\"");
+    private static final Pattern SEPARADOR_TITULO_PATTERN = Pattern.compile("\\s[-–—]\\s");
+    private static final Pattern REMIX_PRODUCTOR_DERECHA_PATTERN = Pattern.compile("(?i)^([A-Za-z0-9_.$& ]{2,26})\\s+Remix\\b");
+    private static final Set<String> PALABRAS_REMIX_GENERICAS = Set.of(
+            "official", "club", "extended", "radio", "original",
+            "slowed", "bass", "tiktok", "vip"
+    );
 
     private final RestClient youtubeWebClient;
     private final RestClient youtubeApiClient;
@@ -189,6 +200,10 @@ public class YouTubeDiscoveryService {
         String normTitulo = normalizarBusqueda(titulo);
         String texto = normalizarBusqueda((artista == null ? "" : artista) + " " + (titulo == null ? "" : titulo));
 
+        if (coincideListaArtistas(normArtista, normTitulo, ARTISTAS_PHONK_HOUSE_CONOCIDOS)
+                || (" " + texto + " ").contains(" xzeez ")) {
+            return Categoria.PHONK_HOUSE;
+        }
         if (coincideListaArtistas(normArtista, normTitulo, ARTISTAS_URBANOS_CONOCIDOS)) {
             return Categoria.MIX_URBANO;
         }
@@ -1244,22 +1259,65 @@ public class YouTubeDiscoveryService {
     static String limpiarNombreCanalOArtista(String nombre) {
         if (nombre == null || nombre.isBlank()) return "Varios";
         String limpio = nombre.trim()
-                .replaceAll("(?i)\\s*-\\s*Topic$", "")
+                .replaceAll("(?i)\\s*[-–—]\\s*Topic$", "")
                 .replaceAll("(?i)Official\\s*Channel$", "")
                 .replaceAll("(?i)(?<=.{3})VEVO$", "")
                 .trim();
         return limpio.isBlank() ? nombre.trim() : limpio;
     }
 
-    static String extraerArtistaDeTitulo(String titulo, String fallback) {
-        String baseFallback = limpiarNombreCanalOArtista(fallback);
-        if (titulo != null && titulo.contains(" - ")) {
-            String parte = limpiarNombreCanalOArtista(titulo.split(" - ", 2)[0].trim());
-            if (!parte.isBlank() && parte.length() <= 45) {
-                return parte;
+    static String extraerArtistaDeTitulo(String titulo, String canalPorDefecto) {
+        String canalLimpio = limpiarNombreCanalOArtista(canalPorDefecto);
+        if (titulo != null && !titulo.isBlank()) {
+            String[] partes = SEPARADOR_TITULO_PATTERN.split(titulo, 2);
+            if (partes.length == 2) {
+                String izquierda = limpiarNombreCanalOArtista(partes[0].trim());
+                String derecha = partes[1].trim();
+
+                Matcher remixMatcher = REMIX_PRODUCTOR_DERECHA_PATTERN.matcher(derecha);
+                if (remixMatcher.find()) {
+                    String candidato = limpiarNombreCanalOArtista(remixMatcher.group(1));
+                    if (!esPrefijoRemixGenerico(candidato) && candidato.length() <= 45) {
+                        return candidato;
+                    }
+                }
+
+                if (canalLimpio != null
+                        && canalLimpio.length() >= 3
+                        && !"youtube".equalsIgnoreCase(canalLimpio)
+                        && !"varios".equalsIgnoreCase(canalLimpio)
+                        && contieneCanalComoRemixer(derecha, canalLimpio)) {
+                    return canalLimpio;
+                }
+
+                if (!izquierda.isBlank() && izquierda.length() <= 45) {
+                    return izquierda;
+                }
             }
         }
-        return (baseFallback == null || baseFallback.isBlank()) ? "Varios" : baseFallback;
+        return (canalLimpio == null || canalLimpio.isBlank()) ? "Varios" : canalLimpio;
+    }
+
+    private static boolean esPrefijoRemixGenerico(String candidato) {
+        if (candidato == null || candidato.isBlank() || "Varios".equals(candidato)) {
+            return true;
+        }
+        String norm = normalizarBusqueda(candidato);
+        if (norm.isEmpty() || PALABRAS_REMIX_GENERICAS.contains(norm)) {
+            return true;
+        }
+        for (String token : norm.split("\\s+")) {
+            if (PALABRAS_REMIX_GENERICAS.contains(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean contieneCanalComoRemixer(String derecha, String canalLimpio) {
+        if (derecha == null || derecha.isBlank()) return false;
+        Pattern patron = Pattern.compile("(?i)(?:^|[^\\p{L}\\p{N}])" + Pattern.quote(canalLimpio) + "\\s+remix\\b");
+        return patron.matcher(derecha).find();
     }
 
     private static int parsearDuracionSegundos(String duracion) {

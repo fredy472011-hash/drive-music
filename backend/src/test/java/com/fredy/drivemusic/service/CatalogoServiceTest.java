@@ -494,4 +494,20 @@ class CatalogoServiceTest {
                 discoveryService.detectarCategoria("Kavinsky", "Kavinsky - Nightcall", Categoria.MIX_URBANO)
         );
     }
+
+    @Test
+    void extraerArtistaDetectaProductorEnTitulosDeRemixYLimpiaTopic() {
+        assertEquals(
+                "XZEEZ",
+                YouTubeDiscoveryService.extraerArtistaDeTitulo("Inta Eyh - XZEEZ Remix (Nancy Ajram)", "Car Music")
+        );
+        assertEquals(
+                "XZEEZ",
+                YouTubeDiscoveryService.limpiarNombreCanalOArtista("XZEEZ - Topic")
+        );
+        assertEquals(
+                Categoria.PHONK_HOUSE,
+                discoveryService.detectarCategoria("XZEEZ", "Ploua - XZEEZ Remix", Categoria.POP)
+        );
+    }
 }

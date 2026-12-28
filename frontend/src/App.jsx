@@ -111,6 +111,7 @@ export default function App() {
   const [categoria, setCategoria] = useState('');
   const [categoriaFav, setCategoriaFav] = useState('');
   const [modoAnimo, setModoAnimo] = useState('');
+  const [soloFavoritos, setSoloFavoritos] = useState(false);
   const [estado, setEstado] = useState(leerEstadoCache);
   const [auth, setAuth] = useState({
     autenticado: false,
@@ -410,18 +411,127 @@ export default function App() {
     [estado.favoritos]
   );
 
-  const candidatosSiguientes = useMemo(
-    () => (estado.cola || []).filter((t) => t.id !== estado.actual?.id && !favoritosIds.has(t.id)),
-    [estado.cola, estado.actual?.id, favoritosIds]
-  );
+  const colaFiltradaInicio = useMemo(() => {
+    const base = (estado.cola || []).filter((t) => t.id !== estado.actual?.id);
+    if (!modoAnimo) return base;
+    const modo = MODOS_ANIMO.find((m) => m.id === modoAnimo);
+    if (!modo) return base;
+    const preferidas = new Set(modo.categorias);
+    const coinciden = base.filter((t) => preferidas.has(t.categoria));
+    const resto = base.filter((t) => !preferidas.has(t.categoria));
+    return coinciden.length >= 4 ? coinciden : [...coinciden, ...resto];
+  }, [estado.cola, estado.actual?.id, modoAnimo]);
+
+  const favoritosFiltrados = useMemo(() => {
+    const favs = estado.favoritos || [];
+    return categoriaFav ? favs.filter((t) => t.categoria === categoriaFav) : favs;
+  }, [estado.favoritos, categoriaFav]);
+
+  const candidatosSiguientes = useMemo(() => {
+    if (soloFavoritos && favoritosFiltrados.length > 1) {
+      return favoritosFiltrados.filter((t) => t.id !== estado.actual?.id);
+    }
+    const filtrados = colaFiltradaInicio.filter(
+      (t) => t.id !== estado.actual?.id && !favoritosIds.has(t.id)
+    );
+    if (filtrados.length > 0) return filtrados;
+    return (estado.cola || []).filter((t) => t.id !== estado.actual?.id);
+  }, [
+    soloFavoritos,
+    favoritosFiltrados,
+    colaFiltradaInicio,
+    estado.cola,
+    estado.actual?.id,
+    favoritosIds,
+  ]);
 
   const siguienteTrack = useMemo(() => {
     if (candidatosSiguientes.length === 0) return null;
     return candidatosSiguientes[offsetSiguiente % candidatosSiguientes.length];
   }, [candidatosSiguientes, offsetSiguiente]);
 
+  const manejarFinDeCancion = useCallback(() => {
+    enviarEscuchaPendiente(true, estado.actual?.id);
+    if (!siguienteTrack) return;
+
+    seleccionSeqRef.current += 1;
+    const miSeq = seleccionSeqRef.current;
+
+    if (estado.actual?.id) {
+      setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
+    }
+    setAutoPlay(true);
+    setOffsetSiguiente(0);
+    setProgreso({ current: 0, duration: 0 });
+    setEstado((prev) => ({ ...prev, actual: siguienteTrack }));
+    if (siguienteTrack.youtubeId) {
+      playerRef.current?.playVideo(siguienteTrack.youtubeId);
+    }
+
+    if (!soloFavoritos) {
+      cargarEstado(categoria, siguienteTrack.id, false, miSeq).then((data) => {
+        if (!data || seleccionSeqRef.current !== miSeq) return;
+        const catRef = categoria || siguienteTrack.categoria || data.actual?.categoria;
+        const ahoraMs = Date.now();
+        if (
+          !autoDescubriendoRef.current &&
+          ahoraMs - ultimoAutoDescubrirTsRef.current >= 22000 &&
+          necesitaRecargaRecomendaciones(
+            data.cola,
+            siguienteTrack.id,
+            catRef,
+            Boolean(data.usaGeminiIa)
+          )
+        ) {
+          autoDescubriendoRef.current = true;
+          ultimoAutoDescubrirTsRef.current = ahoraMs;
+          descubrirVideos(categoria, '', siguienteTrack.id)
+            .then((res) => {
+              if (res?.nuevosAgregados > 0 && res.estado) {
+                setEstado((prev) => {
+                  if (seleccionSeqRef.current !== miSeq) {
+                    return mezclarMetadataSinPisarActual(prev, res.estado);
+                  }
+                  return {
+                    ...res.estado,
+                    actual: prev.actual || res.estado.actual,
+                  };
+                });
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              autoDescubriendoRef.current = false;
+            });
+        }
+      });
+    }
+  }, [
+    enviarEscuchaPendiente,
+    estado.actual?.id,
+    siguienteTrack,
+    soloFavoritos,
+    categoria,
+    cargarEstado,
+  ]);
+
   const manejarVoto = useCallback(
     async (tipo, trackIdOpcional, esFinDeCancion = false) => {
+      if (tipo === 'SKIP' && soloFavoritos && siguienteTrack) {
+        seleccionSeqRef.current += 1;
+        setAutoPlay(true);
+        setOffsetSiguiente(0);
+        setProgreso({ current: 0, duration: 0 });
+        if (estado.actual?.id) {
+          setHistorialIds((prev) => [...prev.slice(-19), estado.actual.id]);
+        }
+        setEstado((prev) => ({ ...prev, actual: siguienteTrack }));
+        if (siguienteTrack.youtubeId) {
+          playerRef.current?.playVideo(siguienteTrack.youtubeId);
+        }
+        return;
+      }
+
       const targetId = trackIdOpcional || estado.actual?.id;
       if (!targetId || procesandoVoto) return;
       setProcesandoVoto(true);
@@ -555,7 +665,15 @@ export default function App() {
         setProcesandoVoto(false);
       }
     },
-    [estado.actual, estado.cola, procesandoVoto, categoria, siguienteTrack, candidatosSiguientes]
+    [
+      estado.actual,
+      estado.cola,
+      procesandoVoto,
+      categoria,
+      siguienteTrack,
+      candidatosSiguientes,
+      soloFavoritos,
+    ]
   );
 
   const manejarToggleLike = useCallback(
@@ -674,7 +792,10 @@ export default function App() {
   }, [estado.actual]);
 
   const elegirCancion = useCallback(
-    (id) => {
+    (id, forzarSoloFavoritos = false) => {
+      if (forzarSoloFavoritos || vista === 'favoritos') {
+        setSoloFavoritos(true);
+      }
       seleccionSeqRef.current += 1;
       const miSeq = seleccionSeqRef.current;
 
@@ -756,6 +877,7 @@ export default function App() {
       estado.actual,
       categoria,
       cargarEstado,
+      vista,
     ]
   );
 
@@ -763,6 +885,7 @@ export default function App() {
     setVista('inicio');
     setBusquedaActiva(null);
     setModoAnimo('');
+    setSoloFavoritos(false);
     setCategoria(nuevaCat);
     setAviso('');
     cargarEstado(nuevaCat, estado.actual?.id, false);
@@ -773,13 +896,47 @@ export default function App() {
     setBusquedaActiva(null);
     setCategoria('');
     setAviso('');
+    setSoloFavoritos(false);
+    setOffsetSiguiente(0);
+
+    const activando = idModo !== modoAnimo;
     setModoAnimo((prev) => (prev === idModo ? '' : idModo));
+
+    if (activando) {
+      const modo = MODOS_ANIMO.find((m) => m.id === idModo);
+      const catsModo = new Set(modo?.categorias || []);
+      const enModo = (estado.cola || []).filter((t) => catsModo.has(t.categoria)).length;
+      if (modo && enModo < 6 && !autoDescubriendoRef.current) {
+        const seq = seleccionSeqRef.current;
+        autoDescubriendoRef.current = true;
+        ultimoAutoDescubrirTsRef.current = Date.now();
+        descubrirVideos(modo.categorias[0], '', estado.actual?.id)
+          .then((res) => {
+            if (res?.nuevosAgregados > 0 && res.estado) {
+              setEstado((prev) => {
+                if (seleccionSeqRef.current !== seq) {
+                  return mezclarMetadataSinPisarActual(prev, res.estado);
+                }
+                return {
+                  ...res.estado,
+                  actual: prev.actual || res.estado.actual,
+                };
+              });
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            autoDescubriendoRef.current = false;
+          });
+      }
+    }
   }
 
   async function manejarAgregar(payload) {
     const creado = await agregarTrack(payload);
     setCategoria('');
     setModoAnimo('');
+    setSoloFavoritos(false);
     setBusquedaActiva(null);
     setVista('inicio');
     setAviso(`Agregado: ${creado.titulo}`);
@@ -796,6 +953,7 @@ export default function App() {
     setDescubriendo(true);
     setError('');
     setAviso('');
+    setSoloFavoritos(false);
     setVista('inicio');
     try {
       // Búsqueda siempre global (sin quedar bloqueada por un chip de género previo)
@@ -829,36 +987,25 @@ export default function App() {
     ejecutarBusquedaTermino(artista);
   }
 
-  const colaFiltradaInicio = useMemo(() => {
-    const base = (estado.cola || []).filter((t) => t.id !== estado.actual?.id);
-    if (!modoAnimo) return base;
-    const modo = MODOS_ANIMO.find((m) => m.id === modoAnimo);
-    if (!modo) return base;
-    const preferidas = new Set(modo.categorias);
-    const coinciden = base.filter((t) => preferidas.has(t.categoria));
-    const resto = base.filter((t) => !preferidas.has(t.categoria));
-    return coinciden.length >= 4 ? coinciden : [...coinciden, ...resto];
-  }, [estado.cola, estado.actual?.id, modoAnimo]);
-
   const listaVisible = useMemo(() => {
     if (vista === 'favoritos') {
-      const favs = estado.favoritos || [];
-      return categoriaFav ? favs.filter((t) => t.categoria === categoriaFav) : favs;
+      return favoritosFiltrados;
     }
     if (busquedaActiva) {
       return busquedaActiva.resultados || [];
     }
     return verTodos ? colaFiltradaInicio : colaFiltradaInicio.slice(0, 12);
-  }, [vista, busquedaActiva, colaFiltradaInicio, estado.favoritos, categoriaFav, verTodos]);
+  }, [vista, busquedaActiva, colaFiltradaInicio, favoritosFiltrados, verTodos]);
 
   function reproducirFavoritoAleatorio() {
-    const base = listaVisible.length > 0 ? listaVisible : estado.favoritos || [];
+    const base = favoritosFiltrados.length > 0 ? favoritosFiltrados : estado.favoritos || [];
     if (base.length === 0) return;
     const candidatos = base.filter((t) => t.id !== estado.actual?.id);
     const pool = candidatos.length > 0 ? candidatos : base;
     const elegido = pool[Math.floor(Math.random() * pool.length)];
     if (elegido) {
-      elegirCancion(elegido.id);
+      setSoloFavoritos(true);
+      elegirCancion(elegido.id, true);
     }
   }
 
@@ -867,6 +1014,7 @@ export default function App() {
     setDescubriendo(true);
     setError('');
     setAviso('');
+    setSoloFavoritos(false);
     setBusquedaActiva(null);
     try {
       const idsEnPantalla = listaVisible.map((t) => t.id).join(',');
@@ -920,6 +1068,7 @@ export default function App() {
 
   const actual = estado.actual;
   const esActualFav = actual ? favoritosIds.has(actual.id) : false;
+  const nombreModo = MODOS_ANIMO.find((m) => m.id === modoAnimo)?.label || '';
   const mostrarBotonBuscar = buscadorEnfocado || consulta.trim().length > 0;
   const totalVistaInicio = colaFiltradaInicio.length;
   const duracionMax = progreso.duration > 0 ? Math.floor(progreso.duration) : 0;
@@ -1088,6 +1237,7 @@ export default function App() {
             className={`nav-btn ${vista === 'inicio' && !busquedaActiva ? 'nav-btn--active' : ''}`}
             onClick={() => {
               setVista('inicio');
+              setSoloFavoritos(false);
               setBusquedaActiva(null);
               cargarEstado(categoria, estado.actual?.id, false);
             }}
@@ -1341,13 +1491,22 @@ export default function App() {
             >
               <div className="hero-expanded-header">
                 <span className="hero-expanded-kicker">REPRODUCIENDO AHORA</span>
-                <button
-                  type="button"
-                  className="btn-minimize-player"
-                  onClick={() => setReproductorExpandido(false)}
-                >
-                  ⌄ Minimizar reproductor
-                </button>
+                <div className="hero-expanded-header-actions">
+                  <button
+                    type="button"
+                    className={`btn-expanded-audio ${!verVideo ? 'btn-expanded-audio--active' : ''}`}
+                    onClick={() => setVerVideo((v) => !v)}
+                  >
+                    {verVideo ? 'Solo audio' : 'Ver video'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-minimize-player"
+                    onClick={() => setReproductorExpandido(false)}
+                  >
+                    ⌄ Minimizar
+                  </button>
+                </div>
               </div>
 
               <div className="hero-video-box">
@@ -1360,10 +1519,7 @@ export default function App() {
                   puedeAnterior={historialIds.length > 0}
                   onAnterior={manejarAnterior}
                   onSiguiente={() => manejarVoto('SKIP')}
-                  onEnded={() => {
-                    enviarEscuchaPendiente(true, actual.id);
-                    manejarVoto('SKIP', null, true);
-                  }}
+                  onEnded={manejarFinDeCancion}
                   onErrorVideo={manejarErrorVideo}
                   onPlayingChange={handlePlayingChange}
                   onBufferingChange={setBuffering}
@@ -1503,7 +1659,11 @@ export default function App() {
                       <span className="up-next-kicker">
                         {avisoFinProximo
                           ? `A continuación en ${segundosRestantes}s`
-                          : 'A continuación'}
+                          : soloFavoritos
+                            ? 'A continuación · Tus Me gusta'
+                            : nombreModo
+                              ? `A continuación · ${nombreModo}`
+                              : 'A continuación'}
                       </span>
                       <span className="up-next-title" title={siguienteTrack.titulo}>
                         {siguienteTrack.titulo}
@@ -1559,15 +1719,35 @@ export default function App() {
                     ← Volver a recomendaciones
                   </button>
                 ) : null}
-                {vista === 'favoritos' && (estado.favoritos?.length || 0) > 1 ? (
-                  <button
-                    type="button"
-                    className="btn-dark btn-shuffle-favs"
-                    onClick={reproducirFavoritoAleatorio}
-                    title="Reproducir un tema al azar de tus Me gusta"
-                  >
-                    🔀 Aleatorio
-                  </button>
+                {vista === 'favoritos' && favoritosFiltrados.length > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`btn-dark btn-radio-favs ${soloFavoritos ? 'btn-radio-favs--active' : ''}`}
+                      onClick={() => {
+                        if (!soloFavoritos) {
+                          setSoloFavoritos(true);
+                          setOffsetSiguiente(0);
+                          const actualEnFavs = favoritosFiltrados.some((t) => t.id === actual?.id);
+                          if (!actualEnFavs && favoritosFiltrados[0]) {
+                            elegirCancion(favoritosFiltrados[0].id, true);
+                          }
+                        } else {
+                          setSoloFavoritos(false);
+                        }
+                      }}
+                    >
+                      {soloFavoritos ? '● Radio Me gusta' : '▶ Reproducir todo'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-dark btn-shuffle-favs"
+                      onClick={reproducirFavoritoAleatorio}
+                      title="Reproducir un tema al azar de tus Me gusta"
+                    >
+                      🔀 Aleatorio
+                    </button>
+                  </>
                 ) : null}
                 <span className="section-count">
                   {vista === 'escuchadas'
