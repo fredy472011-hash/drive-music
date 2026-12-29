@@ -99,10 +99,11 @@ export async function cerrarSesion() {
   }
 }
 
-export async function obtenerEstado(categoria, actualId) {
+export async function obtenerEstado(categoria, actualId, sintonia) {
   const params = new URLSearchParams();
   if (categoria) params.set('categoria', categoria);
   if (actualId) params.set('actualId', actualId);
+  if (sintonia) params.set('sintonia', sintonia);
 
   const query = params.toString();
   const res = await fetch(`${API_BASE}/api/tracks/estado${query ? `?${query}` : ''}`, {
@@ -113,10 +114,11 @@ export async function obtenerEstado(categoria, actualId) {
   return res.json();
 }
 
-export async function votarTrack(trackId, tipo, categoria, actualId) {
+export async function votarTrack(trackId, tipo, categoria, actualId, sintonia) {
   const params = new URLSearchParams();
   if (categoria) params.set('categoria', categoria);
   if (actualId) params.set('actualId', actualId);
+  if (sintonia) params.set('sintonia', sintonia);
 
   const query = params.toString();
   const res = await fetch(
@@ -143,12 +145,13 @@ export async function agregarTrack({ urlYoutube, categoria, etiqueta }) {
   return res.json();
 }
 
-export async function descubrirVideos(categoria, consulta, actualId, rotarIds) {
+export async function descubrirVideos(categoria, consulta, actualId, rotarIds, sintonia) {
   const params = new URLSearchParams();
   if (categoria) params.set('categoria', categoria);
   if (consulta && consulta.trim()) params.set('consulta', consulta.trim());
   if (actualId) params.set('actualId', actualId);
   if (rotarIds) params.set('rotarIds', rotarIds);
+  if (sintonia) params.set('sintonia', sintonia);
 
   const query = params.toString();
   const res = await fetch(`${API_BASE}/api/tracks/descubrir${query ? `?${query}` : ''}`, {

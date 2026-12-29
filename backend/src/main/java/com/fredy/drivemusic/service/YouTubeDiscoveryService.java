@@ -107,8 +107,13 @@ public class YouTubeDiscoveryService {
     );
 
     private static final Pattern VIDEO_RENDERER_SPLIT = Pattern.compile("\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\"");
+    private static final Pattern PLAYLIST_PANEL_RENDERER_PATTERN = Pattern.compile("\"playlistPanelVideoRenderer\":\\{");
+    private static final Pattern VIDEO_ID_ANY_PATTERN = Pattern.compile("\"videoId\":\"([A-Za-z0-9_-]{11})\"");
     private static final Pattern TITLE_RUN_PATTERN = Pattern.compile("\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])+)\"");
+    private static final Pattern SHORT_BYLINE_RUN_PATTERN = Pattern.compile("\"shortBylineText\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])+)\"");
+    private static final Pattern LONG_BYLINE_RUN_PATTERN = Pattern.compile("\"longBylineText\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])+)\"");
     private static final Pattern OWNER_PATTERN = Pattern.compile("\"(?:ownerText|longBylineText)\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])+)\"");
+    private static final Pattern RUN_TEXT_TIME_PATTERN = Pattern.compile("\"text\":\"([0-9]+:[0-9:]+)\"");
     private static final Pattern SIMPLE_TEXT_TIME_PATTERN = Pattern.compile("\"simpleText\":\"([0-9]+:[0-9:]+)\"");
     private static final Pattern SIMPLE_TEXT_ANY_PATTERN = Pattern.compile("\"simpleText\":\"((?:\\\\.|[^\"\\\\])+)\"");
     private static final Pattern SEPARADOR_TITULO_PATTERN = Pattern.compile("\\s[-–—]\\s");
@@ -117,8 +122,12 @@ public class YouTubeDiscoveryService {
             "official", "club", "extended", "radio", "original",
             "slowed", "bass", "tiktok", "vip"
     );
+    private static final List<String> PALABRAS_BLOQUEADAS_POP_URBANO_MIX = List.of(
+            "instrumental", "backing track", "acapella", "8d audio", "nightcore", "sped up"
+    );
 
     private final RestClient youtubeWebClient;
+    private final RestClient youtubeMusicClient;
     private final RestClient youtubeApiClient;
     private final RestClient deezerClient;
     private final GeminiCuratorService geminiCuratorService;
@@ -143,6 +152,13 @@ public class YouTubeDiscoveryService {
                 .baseUrl("https://www.youtube.com")
                 .requestFactory(factory)
                 .defaultHeader(HttpHeaders.USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .build();
+        this.youtubeMusicClient = RestClient.builder()
+                .baseUrl("https://music.youtube.com")
+                .requestFactory(factory)
+                .defaultHeader(HttpHeaders.USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .defaultHeader("Origin", "https://music.youtube.com")
+                .defaultHeader("Referer", "https://music.youtube.com/")
                 .build();
         this.youtubeApiClient = RestClient.builder()
                 .baseUrl("https://www.googleapis.com/youtube/v3")
@@ -383,6 +399,35 @@ public class YouTubeDiscoveryService {
             List<String> ultimasCancionesFavoritas,
             List<String> topCancionesEscuchadas,
             List<String> cancionesYArtistasEvitar) {
+        return descubrirContextual(
+                filtroExplicito,
+                semillas,
+                consultaUsuario,
+                artistaActual,
+                tituloActual,
+                null,
+                null,
+                null,
+                artistasFavoritos,
+                ultimasCancionesFavoritas,
+                topCancionesEscuchadas,
+                cancionesYArtistasEvitar
+        );
+    }
+
+    public ResultadoDescubrimiento descubrirContextual(
+            Categoria filtroExplicito,
+            List<ArtistaSemilla> semillas,
+            String consultaUsuario,
+            String artistaActual,
+            String tituloActual,
+            String youtubeIdActual,
+            String youtubeIdAnclaUsuario,
+            String artistaAnclaUsuario,
+            List<String> artistasFavoritos,
+            List<String> ultimasCancionesFavoritas,
+            List<String> topCancionesEscuchadas,
+            List<String> cancionesYArtistasEvitar) {
 
         boolean esBusqueda = consultaUsuario != null && !consultaUsuario.isBlank();
         if (esBusqueda) {
@@ -391,6 +436,7 @@ public class YouTubeDiscoveryService {
 
         List<TrackEntity> acumulados = new ArrayList<>();
         Set<String> youtubeIdsVistos = new LinkedHashSet<>();
+        Set<String> clavesAcumuladas = new LinkedHashSet<>();
         String fuente = "Deezer + YouTube";
 
         Categoria estiloObjetivo = filtroExplicito;
@@ -412,7 +458,43 @@ public class YouTubeDiscoveryService {
             }
         }
 
-        // 1. Si Gemini IA gratis está activa, suma curaduría fina para la canción en reproducción + últimos 10 Me gusta
+        // Motor 1: Co-visitación + Audio Embeddings reales de YouTube Music (Automix RDAMVM, sin cuota de API)
+        int countYoutubeMix = 0;
+        if (youtubeIdActual != null && !youtubeIdActual.isBlank()) {
+            List<TrackEntity> mixActual = obtenerRadioAutomixYouTubeMusic(
+                    youtubeIdActual, artistaActual, estiloObjetivo, 12
+            );
+            for (TrackEntity m : mixActual) {
+                String claveM = claveCancionNormalizada(m.getArtista(), m.getTitulo());
+                if (clavesEvitar.contains(claveM)) continue;
+                if (clavesAcumuladas.contains(claveM)) continue;
+                if (youtubeIdsVistos.add(m.getYoutubeId())) {
+                    clavesAcumuladas.add(claveM);
+                    acumulados.add(m);
+                    countYoutubeMix++;
+                }
+            }
+        }
+        if (youtubeIdAnclaUsuario != null
+                && !youtubeIdAnclaUsuario.isBlank()
+                && !youtubeIdAnclaUsuario.equals(youtubeIdActual)) {
+            List<TrackEntity> mixAncla = obtenerRadioAutomixYouTubeMusic(
+                    youtubeIdAnclaUsuario, artistaAnclaUsuario, estiloObjetivo, 6
+            );
+            for (TrackEntity m : mixAncla) {
+                String claveM = claveCancionNormalizada(m.getArtista(), m.getTitulo());
+                if (clavesEvitar.contains(claveM)) continue;
+                if (clavesAcumuladas.contains(claveM)) continue;
+                if (youtubeIdsVistos.add(m.getYoutubeId())) {
+                    clavesAcumuladas.add(claveM);
+                    acumulados.add(m);
+                    countYoutubeMix++;
+                }
+            }
+        }
+
+        // Motor 2: Curaduría semántica y acústica de Gemini IA
+        int countGemini = 0;
         if (iaActiva() && artistaActual != null && !artistaActual.isBlank()) {
             List<GeminiCuratorService.SugerenciaIa> sugerenciasIa = geminiCuratorService.curarParaCancionActual(
                     artistaActual,
@@ -424,7 +506,8 @@ public class YouTubeDiscoveryService {
                     cancionesYArtistasEvitar
             );
             for (GeminiCuratorService.SugerenciaIa sug : sugerenciasIa) {
-                if (clavesEvitar.contains(claveCancionNormalizada(sug.artista(), sug.cancion()))) {
+                String claveSug = claveCancionNormalizada(sug.artista(), sug.cancion());
+                if (clavesEvitar.contains(claveSug) || clavesAcumuladas.contains(claveSug)) {
                     continue;
                 }
                 String q = sug.artista() + " - " + sug.cancion() + " official";
@@ -439,7 +522,8 @@ public class YouTubeDiscoveryService {
                     if (h.getCategoria() != estiloObjetivo) {
                         continue;
                     }
-                    if (clavesEvitar.contains(claveCancionNormalizada(h.getArtista(), h.getTitulo()))) {
+                    String claveH = claveCancionNormalizada(h.getArtista(), h.getTitulo());
+                    if (clavesEvitar.contains(claveH) || clavesAcumuladas.contains(claveH)) {
                         continue;
                     }
                     if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), sug.artista())) {
@@ -449,125 +533,139 @@ public class YouTubeDiscoveryService {
                         continue;
                     }
                     if (youtubeIdsVistos.add(h.getYoutubeId())) {
+                        clavesAcumuladas.add(claveH);
                         acumulados.add(h);
+                        countGemini++;
                         break;
                     }
                 }
             }
-            if (!acumulados.isEmpty()) {
-                fuente = "Gemini IA + YouTube";
+        }
+
+        // Motor 3: Deezer / InnerTube / Respaldo (solo si Motor 1 + Motor 2 obtuvieron < 8 candidatos)
+        if (acumulados.size() < 8) {
+            List<ArtistaSemilla> seleccion = new ArrayList<>();
+            if (semillas != null && !semillas.isEmpty()) {
+                Categoria catFija = estiloObjetivo;
+                List<ArtistaSemilla> delMismoEstilo = semillas.stream()
+                        .filter(s -> s.categoria() == catFija)
+                        .toList();
+                List<ArtistaSemilla> fuenteSemillas = !delMismoEstilo.isEmpty() ? delMismoEstilo : semillas;
+                seleccion.add(fuenteSemillas.get(0));
             }
-        }
 
-        // 2. Traer otros éxitos del MISMO artista que se está escuchando + artistas similares DE ESA MISMA SEMILLA
-        List<ArtistaSemilla> seleccion = new ArrayList<>();
-        if (semillas != null && !semillas.isEmpty()) {
-            Categoria catFija = estiloObjetivo;
-            List<ArtistaSemilla> delMismoEstilo = semillas.stream()
-                    .filter(s -> s.categoria() == catFija)
-                    .toList();
-            List<ArtistaSemilla> fuenteSemillas = !delMismoEstilo.isEmpty() ? delMismoEstilo : semillas;
-            // Nos enfocamos en el artista que está sonando para no mezclar 3 mundos distintos en la misma pantalla
-            seleccion.add(fuenteSemillas.get(0));
-        }
+            Set<String> artistasConsultados = new LinkedHashSet<>();
+            for (int idx = 0; idx < seleccion.size(); idx++) {
+                ArtistaSemilla semilla = seleccion.get(idx);
+                Categoria catSemilla = filtroExplicito != null ? filtroExplicito : semilla.categoria();
 
-        // Si Gemini IA ya devolvió 8+ sugerencias alineadas, solo sumamos hasta 2 hits extra del mismo artista
-        boolean geminiYaCubrio = acumulados.size() >= 8;
-
-        Set<String> artistasConsultados = new LinkedHashSet<>();
-        for (int idx = 0; idx < seleccion.size(); idx++) {
-            ArtistaSemilla semilla = seleccion.get(idx);
-            Categoria catSemilla = filtroExplicito != null ? filtroExplicito : semilla.categoria();
-
-            // 2.a Otros éxitos oficiales del PROPIO artista principal (validando que el video sea realmente de ese artista)
-            if (idx == 0) {
-                List<String> hitsPropios = obtenerTopTitulosArtistaPorNombreDeezer(semilla.nombre(), 4);
-                int propiosAgregados = 0;
-                for (String hit : hitsPropios) {
-                    if (tituloActual != null && normalizarBusqueda(tituloActual).contains(normalizarBusqueda(hit))) {
-                        continue;
-                    }
-                    List<TrackEntity> propios = buscarEnYouTubeConRespaldo(
-                            semilla.nombre() + " - " + hit + " official",
-                            catSemilla,
-                            3,
-                            "Más de " + semilla.nombre(),
-                            semilla.nombre()
-                    );
-                    for (TrackEntity p : propios) {
-                        if (!coincideConBusqueda(p.getTitulo(), p.getCanal(), p.getCanal(), semilla.nombre())) {
+                if (idx == 0) {
+                    List<String> hitsPropios = obtenerTopTitulosArtistaPorNombreDeezer(semilla.nombre(), 4);
+                    int propiosAgregados = 0;
+                    for (String hit : hitsPropios) {
+                        if (tituloActual != null && normalizarBusqueda(tituloActual).contains(normalizarBusqueda(hit))) {
                             continue;
                         }
-                        if (youtubeIdsVistos.add(p.getYoutubeId())) {
-                            acumulados.add(p);
-                            propiosAgregados++;
+                        List<TrackEntity> propios = buscarEnYouTubeConRespaldo(
+                                semilla.nombre() + " - " + hit + " official",
+                                catSemilla,
+                                3,
+                                "Más de " + semilla.nombre(),
+                                semilla.nombre()
+                        );
+                        for (TrackEntity p : propios) {
+                            if (!coincideConBusqueda(p.getTitulo(), p.getCanal(), p.getCanal(), semilla.nombre())) {
+                                continue;
+                            }
+                            String claveP = claveCancionNormalizada(p.getArtista(), p.getTitulo());
+                            if (!clavesEvitar.contains(claveP)
+                                    && !clavesAcumuladas.contains(claveP)
+                                    && youtubeIdsVistos.add(p.getYoutubeId())) {
+                                clavesAcumuladas.add(claveP);
+                                acumulados.add(p);
+                                propiosAgregados++;
+                                break;
+                            }
+                        }
+                        if (propiosAgregados >= 2) break;
+                    }
+                }
+
+                if (acumulados.size() >= 8) {
+                    break;
+                }
+
+                List<DeezerArtist> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezerObj(semilla.nombre()));
+                Collections.shuffle(relacionados);
+                int metaRelacionados = 10;
+                int tomados = 0;
+                for (DeezerArtist rel : relacionados) {
+                    if (!artistasConsultados.add(rel.name().toLowerCase(Locale.ROOT))) continue;
+
+                    String hit = obtenerTopTituloDeezer(rel.id());
+                    if (hit != null && esVideoNoDeseado(hit)) continue;
+                    String query = (hit != null && !hit.isBlank())
+                            ? rel.name() + " - " + hit + " official"
+                            : rel.name() + " official video";
+
+                    Categoria catDetectada = detectarCategoria(rel.name(), hit == null ? "" : hit, null);
+                    Categoria catFinal = (filtroExplicito != null) ? filtroExplicito : catSemilla;
+                    if (catDetectada != null && !esEstiloCompatible(catSemilla, catDetectada)) {
+                        continue;
+                    }
+
+                    List<TrackEntity> hallados = buscarEnYouTubeConRespaldo(
+                            query,
+                            catFinal,
+                            3,
+                            "Porque escuchás " + semilla.nombre(),
+                            rel.name()
+                    );
+                    for (TrackEntity h : hallados) {
+                        if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), rel.name())) {
+                            continue;
+                        }
+                        String claveH = claveCancionNormalizada(h.getArtista(), h.getTitulo());
+                        if (!clavesEvitar.contains(claveH)
+                                && !clavesAcumuladas.contains(claveH)
+                                && youtubeIdsVistos.add(h.getYoutubeId())) {
+                            clavesAcumuladas.add(claveH);
+                            acumulados.add(h);
+                            tomados++;
                             break;
                         }
                     }
-                    if (propiosAgregados >= 2) break;
+                    if (tomados >= metaRelacionados) break;
                 }
             }
 
-            if (geminiYaCubrio) {
-                break;
-            }
-
-            // 2.b Artistas similares reales en Deezer manteniendo 100% el estilo y la onda de la semilla actual
-            List<DeezerArtist> relacionados = new ArrayList<>(buscarArtistasSimilaresDeezerObj(semilla.nombre()));
-            Collections.shuffle(relacionados);
-            int metaRelacionados = 10;
-            int tomados = 0;
-            for (DeezerArtist rel : relacionados) {
-                if (!artistasConsultados.add(rel.name().toLowerCase(Locale.ROOT))) continue;
-
-                String hit = obtenerTopTituloDeezer(rel.id());
-                if (hit != null && esVideoNoDeseado(hit)) continue;
-                String query = (hit != null && !hit.isBlank())
-                        ? rel.name() + " - " + hit + " official"
-                        : rel.name() + " official video";
-
-                Categoria catDetectada = detectarCategoria(rel.name(), hit == null ? "" : hit, null);
-                Categoria catFinal = (filtroExplicito != null) ? filtroExplicito : catSemilla;
-                if (catDetectada != null && !esEstiloCompatible(catSemilla, catDetectada)) {
-                    continue;
-                }
-
-                List<TrackEntity> hallados = buscarEnYouTubeConRespaldo(
-                        query,
-                        catFinal,
-                        3,
-                        "Porque escuchás " + semilla.nombre(),
-                        rel.name()
+            if (acumulados.size() < 12) {
+                String queryEstilo = QUERIES_API.getOrDefault(estiloObjetivo, "pop hits official music video");
+                List<TrackEntity> respaldoEstilo = buscarEnYouTubeConRespaldo(
+                        queryEstilo,
+                        estiloObjetivo,
+                        12,
+                        "Recomendado",
+                        null
                 );
-                for (TrackEntity h : hallados) {
-                    if (!coincideConBusqueda(h.getTitulo(), h.getCanal(), h.getCanal(), rel.name())) {
-                        continue;
-                    }
-                    if (youtubeIdsVistos.add(h.getYoutubeId())) {
-                        acumulados.add(h);
-                        tomados++;
-                        break;
+                for (TrackEntity r : respaldoEstilo) {
+                    String claveR = claveCancionNormalizada(r.getArtista(), r.getTitulo());
+                    if (!clavesEvitar.contains(claveR)
+                            && !clavesAcumuladas.contains(claveR)
+                            && youtubeIdsVistos.add(r.getYoutubeId())) {
+                        clavesAcumuladas.add(claveR);
+                        acumulados.add(r);
                     }
                 }
-                if (tomados >= metaRelacionados) break;
             }
         }
 
-        // 3. Si no había semillas o faltan temas del estilo objetivo, completar con búsqueda directa de ese estilo
-        if (acumulados.size() < 12) {
-            String queryEstilo = QUERIES_API.getOrDefault(estiloObjetivo, "pop hits official music video");
-            List<TrackEntity> respaldoEstilo = buscarEnYouTubeConRespaldo(
-                    queryEstilo,
-                    estiloObjetivo,
-                    12,
-                    "Recomendado",
-                    null
-            );
-            for (TrackEntity r : respaldoEstilo) {
-                if (youtubeIdsVistos.add(r.getYoutubeId())) {
-                    acumulados.add(r);
-                }
-            }
+        if (countYoutubeMix > 0 && countGemini > 0) {
+            fuente = "YouTube Music Mix + Gemini IA";
+        } else if (countYoutubeMix > 0) {
+            fuente = "YouTube Music Mix";
+        } else if (countGemini > 0) {
+            fuente = "Gemini IA + YouTube";
         }
 
         if (!acumulados.isEmpty()) {
@@ -576,6 +674,220 @@ public class YouTubeDiscoveryService {
 
         List<TrackEntity> desdeRss = leerCanalesRss(estiloObjetivo);
         return new ResultadoDescubrimiento(desdeRss, "Canales de música");
+    }
+
+    /**
+     * Consulta la radio Automix real (RDAMVM) de YouTube Music sin consumir cuota de API v3.
+     */
+    public List<TrackEntity> obtenerRadioAutomixYouTubeMusic(
+            String youtubeIdSemilla,
+            String artistaSemilla,
+            Categoria estiloObjetivo,
+            int maxResultados) {
+        if (youtubeIdSemilla == null || youtubeIdSemilla.isBlank() || maxResultados <= 0) {
+            return List.of();
+        }
+        String idLimpio = youtubeIdSemilla.trim().replaceAll("[^A-Za-z0-9_-]", "");
+        if (idLimpio.isEmpty()) {
+            return List.of();
+        }
+        try {
+            String payload = """
+                    {"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20260101.01.00","hl":"en","gl":"US"}},"videoId":"%s","playlistId":"RDAMVM%s","isAudioOnly":true}
+                    """.formatted(idLimpio, idLimpio);
+
+            String rawJson = youtubeMusicClient.post()
+                    .uri("/youtubei/v1/next?prettyPrint=false")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(String.class);
+
+            return parsearRespuestaYouTubeMusicNext(rawJson, idLimpio, artistaSemilla, estiloObjetivo, maxResultados);
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    public List<TrackEntity> parsearRespuestaYouTubeMusicNext(
+            String json,
+            String youtubeIdSemilla,
+            String artistaSemilla,
+            Categoria estiloObjetivo,
+            int maxResultados) {
+        if (json == null || json.isBlank() || maxResultados <= 0) {
+            return List.of();
+        }
+
+        Matcher rendererMatcher = PLAYLIST_PANEL_RENDERER_PATTERN.matcher(json);
+        List<Integer> inicios = new ArrayList<>();
+        while (rendererMatcher.find()) {
+            inicios.add(rendererMatcher.start());
+        }
+        if (inicios.isEmpty()) {
+            return List.of();
+        }
+
+        String normArtistaSemillaPrincipal = normalizarBusqueda(extraerArtistaPrincipal(artistaSemilla));
+        List<TrackEntity> resultados = new ArrayList<>();
+        Set<String> idsUnicos = new LinkedHashSet<>();
+
+        for (int i = 0; i < inicios.size() && resultados.size() < maxResultados; i++) {
+            int inicio = inicios.get(i);
+            int fin = (i + 1 < inicios.size())
+                    ? Math.min(inicios.get(i + 1), inicio + 9000)
+                    : Math.min(json.length(), inicio + 9000);
+            String bloque = json.substring(inicio, fin);
+
+            String videoId = extraerPrimerGrupo(VIDEO_ID_ANY_PATTERN, bloque);
+            if (videoId == null || videoId.equals(youtubeIdSemilla) || !idsUnicos.add(videoId)) {
+                continue;
+            }
+
+            String rawTitleEscaped = extraerPrimerGrupo(TITLE_RUN_PATTERN, bloque);
+            if (rawTitleEscaped == null) {
+                int idxTitle = bloque.indexOf("\"title\":");
+                if (idxTitle >= 0) {
+                    String subTitle = bloque.substring(idxTitle, Math.min(bloque.length(), idxTitle + 400));
+                    rawTitleEscaped = extraerPrimerGrupo(SIMPLE_TEXT_ANY_PATTERN, subTitle);
+                }
+            }
+            if (rawTitleEscaped == null) {
+                continue;
+            }
+            String rawTitle = limpiarHtml(desescaparJson(rawTitleEscaped)).trim();
+            if (rawTitle.isBlank()) {
+                continue;
+            }
+
+            String rawBylineEscaped = extraerPrimerGrupo(SHORT_BYLINE_RUN_PATTERN, bloque);
+            if (rawBylineEscaped == null) {
+                rawBylineEscaped = extraerPrimerGrupo(LONG_BYLINE_RUN_PATTERN, bloque);
+            }
+            String bylineArtist = rawBylineEscaped != null
+                    ? limpiarNombreCanalOArtista(limpiarHtml(desescaparJson(rawBylineEscaped)))
+                    : extraerArtistaDeTitulo(rawTitle, "Varios");
+
+            String duracionTexto = null;
+            int idxLength = bloque.indexOf("\"lengthText\":");
+            if (idxLength >= 0) {
+                String subLength = bloque.substring(idxLength, Math.min(bloque.length(), idxLength + 320));
+                duracionTexto = extraerPrimerGrupo(RUN_TEXT_TIME_PATTERN, subLength);
+                if (duracionTexto == null) {
+                    duracionTexto = extraerPrimerGrupo(SIMPLE_TEXT_TIME_PATTERN, subLength);
+                }
+            }
+            if (duracionTexto == null) {
+                continue;
+            }
+            int duracionSeg = parsearDuracionSegundos(duracionTexto);
+            if (duracionSeg < 50 || duracionSeg > 660) {
+                continue;
+            }
+
+            if (contienePalabrasBloqueadas(rawTitle + " " + bylineArtist)) {
+                continue;
+            }
+            if (estiloObjetivo == Categoria.POP || estiloObjetivo == Categoria.MIX_URBANO) {
+                String lowerTitle = rawTitle.toLowerCase(Locale.ROOT);
+                boolean esVersionNoDeseada = false;
+                for (String palabra : PALABRAS_BLOQUEADAS_POP_URBANO_MIX) {
+                    if (lowerTitle.contains(palabra)) {
+                        esVersionNoDeseada = true;
+                        break;
+                    }
+                }
+                if (esVersionNoDeseada) {
+                    continue;
+                }
+            }
+
+            String normTitle = normalizarBusqueda(rawTitle);
+            String normByline = normalizarBusqueda(bylineArtist);
+            String tituloFinal = (!normByline.isEmpty()
+                    && !"varios".equals(normByline)
+                    && !normTitle.contains(normByline))
+                    ? bylineArtist + " - " + rawTitle
+                    : rawTitle;
+
+            Categoria catReal = detectarCategoria(bylineArtist, tituloFinal, estiloObjetivo);
+            if (!esEstiloCompatibleMix(catReal, estiloObjetivo)) {
+                continue;
+            }
+
+            int orden = resultados.size();
+            int puntajeBase;
+            if (bloque.contains("B views\"")) {
+                puntajeBase = 18;
+            } else if (bloque.contains("M views\"")) {
+                puntajeBase = 17;
+            } else {
+                puntajeBase = Math.max(14, 16 - (orden / 8));
+            }
+
+            String etiqueta;
+            if (artistaSemilla != null && !artistaSemilla.isBlank()) {
+                String normBylinePrincipal = normalizarBusqueda(extraerArtistaPrincipal(bylineArtist));
+                if (!normArtistaSemillaPrincipal.isEmpty()
+                        && (normByline.equals(normArtistaSemillaPrincipal)
+                        || normBylinePrincipal.equals(normArtistaSemillaPrincipal))) {
+                    etiqueta = "YouTube Mix · Más de " + artistaSemilla.trim();
+                } else {
+                    etiqueta = "YouTube Mix · Afín a " + artistaSemilla.trim();
+                }
+            } else {
+                etiqueta = "YouTube Mix · Radio automática";
+            }
+
+            resultados.add(new TrackEntity(
+                    "yt-" + UUID.randomUUID().toString().substring(0, 8),
+                    videoId,
+                    limitarTextoStatic(tituloFinal, 200),
+                    limitarTextoStatic(bylineArtist, 100),
+                    limitarTextoStatic(bylineArtist, 100),
+                    catReal,
+                    limitarTextoStatic(etiqueta, 50),
+                    puntajeBase,
+                    "YOUTUBE_MIX"
+            ));
+        }
+
+        return resultados;
+    }
+
+    static boolean esEstiloCompatibleMix(Categoria catReal, Categoria estiloObjetivo) {
+        if (estiloObjetivo == null) {
+            return true;
+        }
+        if (catReal == estiloObjetivo) {
+            return true;
+        }
+        return esFamiliaNocturna(catReal) && esFamiliaNocturna(estiloObjetivo);
+    }
+
+    static boolean esFamiliaNocturna(Categoria cat) {
+        return cat == Categoria.SYNTH_PHONK
+                || cat == Categoria.DRIFT_PHONK
+                || cat == Categoria.PHONK_HOUSE
+                || cat == Categoria.DARK_PHONK;
+    }
+
+    private static boolean contienePalabrasBloqueadas(String texto) {
+        if (texto == null) return true;
+        String lower = texto.toLowerCase(Locale.ROOT);
+        for (String palabra : PALABRAS_BLOQUEADAS) {
+            if (lower.contains(palabra)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String extraerArtistaPrincipal(String artista) {
+        if (artista == null || artista.isBlank()) return "";
+        String artBase = limpiarNombreCanalOArtista(artista);
+        String principal = artBase.replaceAll("(?i)(\\s*,|\\s+feat\\.?\\b|\\s+ft\\.?\\b|\\s+x\\s+|\\s*&|\\s+/\\s+).*$", "").trim();
+        return principal.isEmpty() ? artBase : principal;
     }
 
     /**
@@ -964,7 +1276,7 @@ public class YouTubeDiscoveryService {
         String sinTildes = Normalizer.normalize(titulo == null ? "" : titulo, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "");
         String limpio = sinTildes
-                .replaceAll("(?i)[\\(\\[]\\s*(?:official[^\\)\\]]*|video\\s+oficial|audio\\s+oficial|lyric[^\\)\\]]*|lyrics|letra|clean(?:\\s+version)?|explicit(?:\\s+version)?|remaster(?:ed)?[^\\)\\]]*|hd|hq|4k|legendado[^\\)\\]]*|sub(?:titulado|\\.?\\s*espanol)?[^\\)\\]]*|visualizer|feat\\.?\\s+[^\\)\\]]*|ft\\.?\\s+[^\\)\\]]*|with\\s+[^\\)\\]]*)\\s*[\\)\\]]", " ")
+                .replaceAll("(?i)[\\(\\[]\\s*(?:official[^\\)\\]]*|video\\s+oficial|audio\\s+oficial|lyric[^\\)\\]]*|lyrics|letra|clean(?:\\s+version)?|explicit(?:\\s+version)?|remaster(?:ed)?[^\\)\\]]*|hd|hq|4k|legendado[^\\)\\]]*|sub(?:titulado|\\.?\\s*espanol)?[^\\)\\]]*|visualizer|[^\\)\\]]*experience|[^\\)\\]]*session|[^\\)\\]]*performance|[^\\)\\]]*tik\\s*tok[^\\)\\]]*|from\\s+[^\\)\\]]*|feat\\.?\\s+[^\\)\\]]*|ft\\.?\\s+[^\\)\\]]*|with\\s+[^\\)\\]]*)\\s*[\\)\\]]", " ")
                 .replaceAll("(?i)\\s+(?:feat\\.?|ft\\.?)\\s+.+$", "")
                 .replaceAll("(?i)\\s+(?:official\\s+music\\s+video|official\\s+hd\\s+video|official\\s+video|official\\s+audio|video\\s+oficial|lyric\\s+video|lyrics)\\s*$", "")
                 .replaceAll("\\s+", " ")

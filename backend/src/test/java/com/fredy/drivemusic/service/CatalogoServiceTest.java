@@ -15,6 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -583,5 +585,137 @@ class CatalogoServiceTest {
         assertEquals(0, estadoMaria.afinidad().get(Categoria.POP));
         assertTrue(estadoMaria.favoritos().stream().anyMatch(t -> t.id().equals("p6")));
         assertFalse(estadoMaria.favoritos().stream().anyMatch(t -> t.id().equals("pop-iso-1")));
+    }
+
+    @Test
+    void parseaYouTubeMusicAutomixFiltraSemillaEInstrumentalesYPriorizaVistas() {
+        String webRemixJson = """
+                {"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"musicQueueRenderer":{"content":{"playlistPanelRenderer":{"contents":[
+                  {"playlistPanelVideoRenderer":{"title":{"runs":[{"text":"Blinding Lights"}]},"longBylineText":{"runs":[{"text":"The Weeknd"}]},"lengthText":{"runs":[{"text":"3:20"}]},"videoId":"seed1111111","shortBylineText":{"runs":[{"text":"The Weeknd"}]},"navigationEndpoint":{"watchEndpoint":{"videoId":"seed1111111"}},"menu":{"menuRenderer":{"accessibility":{"accessibilityData":{"label":"4.5B views"}}}}}},
+                  {"playlistPanelVideoRenderer":{"title":{"runs":[{"text":"Starboy (Instrumental)"}]},"shortBylineText":{"runs":[{"text":"The Weeknd"}]},"lengthText":{"runs":[{"text":"3:50"}]},"videoId":"inst1111111","longBylineText":{"runs":[{"text":"The Weeknd \\u2022 12M views"}]}}},
+                  {"playlistPanelVideoRenderer":{"title":{"runs":[{"text":"Save Your Tears"}]},"shortBylineText":{"runs":[{"text":"The Weeknd"}]},"lengthText":{"runs":[{"text":"3:35"}]},"videoId":"hit11111111","longBylineText":{"runs":[{"text":"The Weeknd"},{"text":" • "},{"text":"1.8B views"}]}}},
+                  {"playlistPanelVideoRenderer":{"title":{"runs":[{"text":"Levitating"}]},"shortBylineText":{"runs":[{"text":"Dua Lipa"}]},"lengthText":{"simpleText":"3:23"},"videoId":"hit22222222","longBylineText":{"runs":[{"text":"Dua Lipa"},{"text":" • "},{"text":"1.8B views"}]}}}
+                ]}}}}]}}}}}}
+                """;
+
+        List<TrackEntity> resultados = discoveryService.parsearRespuestaYouTubeMusicNext(
+                webRemixJson,
+                "seed1111111",
+                "The Weeknd",
+                Categoria.POP,
+                10
+        );
+
+        assertEquals(2, resultados.size());
+        TrackEntity primero = resultados.get(0);
+        TrackEntity segundo = resultados.get(1);
+
+        assertEquals("hit11111111", primero.getYoutubeId());
+        assertEquals("The Weeknd - Save Your Tears", primero.getTitulo());
+        assertEquals("YouTube Mix · Más de The Weeknd", primero.getEtiqueta());
+        assertEquals(18, primero.getPuntajeBase());
+        assertEquals("YOUTUBE_MIX", primero.getOrigen());
+        assertEquals(Categoria.POP, primero.getCategoria());
+
+        assertEquals("hit22222222", segundo.getYoutubeId());
+        assertEquals("Dua Lipa - Levitating", segundo.getTitulo());
+        assertEquals("YouTube Mix · Afín a The Weeknd", segundo.getEtiqueta());
+        assertEquals(18, segundo.getPuntajeBase());
+        assertEquals("YOUTUBE_MIX", segundo.getOrigen());
+        assertEquals(Categoria.POP, segundo.getCategoria());
+    }
+
+    @Test
+    void fatigaDeImpresionesRotaTop12YSintoniaFiltraConocidasODescubrir() {
+        trackRepository.save(new TrackEntity("pop-now-v4", "pn000000001", "Neutral Anchor - Song", "Neutral Anchor", "VEVO", Categoria.POP, "Pop", 14, "YOUTUBE_API"));
+        for (int i = 1; i <= 4; i++) {
+            trackRepository.save(new TrackEntity(
+                    "like-c-" + i,
+                    String.format("lc%09d", i),
+                    "Conocida Pop " + i + " - Liked Hit",
+                    "Conocida Pop " + i,
+                    "VEVO",
+                    Categoria.POP,
+                    "Pop",
+                    14,
+                    "YOUTUBE_API"
+            ));
+            trackRepository.save(new TrackEntity(
+                    "cola-c-" + i,
+                    String.format("cc%09d", i),
+                    "Conocida Pop " + i + " - Queue Hit",
+                    "Conocida Pop " + i,
+                    "VEVO",
+                    Categoria.POP,
+                    "Pop",
+                    14,
+                    "YOUTUBE_API"
+            ));
+        }
+        for (int i = 1; i <= 12; i++) {
+            trackRepository.save(new TrackEntity(
+                    "nueva-p-" + i,
+                    String.format("np%09d", i),
+                    "Nueva Pop " + i + " - Fresh Hit",
+                    "Nueva Pop " + i,
+                    "VEVO",
+                    Categoria.POP,
+                    "Pop",
+                    14,
+                    "YOUTUBE_API"
+            ));
+        }
+
+        for (int i = 1; i <= 4; i++) {
+            service.registrarVoto("user-v4-sint", "like-c-" + i, TipoVoto.LIKE, Categoria.POP, "pop-now-v4");
+        }
+
+        EstadoRecomendacion conocidas = service.obtenerEstado("user-v4-sint", Categoria.POP, "pop-now-v4", "CONOCIDAS");
+        Set<String> top4Conocidas = conocidas.cola().stream()
+                .limit(4)
+                .map(t -> t.id())
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("cola-c-1", "cola-c-2", "cola-c-3", "cola-c-4"), top4Conocidas);
+
+        EstadoRecomendacion descubrir = service.obtenerEstado("user-v4-sint", Categoria.POP, "pop-now-v4", "DESCUBRIR");
+        List<String> top12Descubrir = descubrir.cola().stream().limit(12).map(t -> t.id()).toList();
+        assertEquals(12, top12Descubrir.size());
+        assertTrue(top12Descubrir.stream().allMatch(id -> id.startsWith("nueva-p-")));
+
+        List<String> top12Llamada1 = service.obtenerEstado("user-v4-fatiga", Categoria.POP, "pop-now-v4", "EQUILIBRADO")
+                .cola().stream().limit(12).map(t -> t.id()).toList();
+        service.obtenerEstado("user-v4-fatiga", Categoria.POP, "pop-now-v4", "EQUILIBRADO");
+        service.obtenerEstado("user-v4-fatiga", Categoria.POP, "pop-now-v4", "EQUILIBRADO");
+        List<String> top12Llamada4 = service.obtenerEstado("user-v4-fatiga", Categoria.POP, "pop-now-v4", "EQUILIBRADO")
+                .cola().stream().limit(12).map(t -> t.id()).toList();
+
+        assertEquals(12, top12Llamada1.size());
+        assertEquals(12, top12Llamada4.size());
+        assertNotEquals(Set.copyOf(top12Llamada1), Set.copyOf(top12Llamada4));
+    }
+
+    @Test
+    void quickSkipPenalizaArtistaConReboteTemprano() {
+        trackRepository.save(new TrackEntity("pop-qs-now", "qn000000001", "Anchor QS - Track", "Anchor QS", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("qs-b1", "qb000000001", "Bounce Artist - Song 1", "Bounce Artist", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("qs-b2", "qb000000002", "Bounce Artist - Song 2", "Bounce Artist", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("qs-b3", "qb000000003", "Bounce Artist - Song 3", "Bounce Artist", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+        trackRepository.save(new TrackEntity("qs-clean", "qc000000001", "Clean Artist - Good Song", "Clean Artist", "VEVO", Categoria.POP, "Pop", 15, "YOUTUBE_API"));
+
+        service.registrarVoto("user-qs", "qs-b1", TipoVoto.SKIP, Categoria.POP, "qs-b1");
+        service.registrarVoto("user-qs", "qs-b2", TipoVoto.SKIP, Categoria.POP, "qs-b2");
+
+        EstadoRecomendacion estado = service.obtenerEstado("user-qs", Categoria.POP, "pop-qs-now");
+        int idxClean = -1;
+        int idxBounce = -1;
+        for (int i = 0; i < estado.cola().size(); i++) {
+            String id = estado.cola().get(i).id();
+            if ("qs-clean".equals(id)) idxClean = i;
+            if ("qs-b3".equals(id)) idxBounce = i;
+        }
+
+        assertTrue(idxClean >= 0);
+        assertTrue(idxBounce >= 0);
+        assertTrue(idxClean < idxBounce, "El artista sin quick-skips debe quedar por encima del artista con 2 rebotes tempranos");
     }
 }

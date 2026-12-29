@@ -60,9 +60,10 @@ public class TrackController {
             HttpServletRequest request,
             Authentication authentication,
             @RequestParam(required = false) Categoria categoria,
-            @RequestParam(required = false) String actualId) {
+            @RequestParam(required = false) String actualId,
+            @RequestParam(required = false) String sintonia) {
         String usuarioId = authController.exigirUsuarioId(request, authentication);
-        return catalogoService.obtenerEstado(usuarioId, categoria, actualId);
+        return catalogoService.obtenerEstado(usuarioId, categoria, actualId, sintonia);
     }
 
     @PostMapping("/{id}/voto")
@@ -72,6 +73,7 @@ public class TrackController {
             @PathVariable String id,
             @RequestParam(required = false) Categoria categoria,
             @RequestParam(required = false) String actualId,
+            @RequestParam(required = false) String sintonia,
             @Valid @RequestBody VotoRequest voto) {
         String usuarioId = authController.exigirUsuarioId(request, authentication);
         return catalogoService.registrarVoto(
@@ -79,7 +81,8 @@ public class TrackController {
                 id,
                 voto.tipo(),
                 categoria,
-                actualId
+                actualId,
+                sintonia
         );
     }
 
@@ -123,7 +126,8 @@ public class TrackController {
             @RequestParam(required = false) Categoria categoria,
             @RequestParam(required = false) String consulta,
             @RequestParam(required = false) String actualId,
-            @RequestParam(required = false) String rotarIds) {
+            @RequestParam(required = false) String rotarIds,
+            @RequestParam(required = false) String sintonia) {
         String usuarioId = authController.exigirUsuarioId(request, authentication);
         synchronized (descubrimientoLock) {
             return catalogoService.descubrirNuevos(
@@ -131,7 +135,8 @@ public class TrackController {
                     categoria,
                     consulta,
                     actualId,
-                    rotarIds
+                    rotarIds,
+                    sintonia
             );
         }
     }

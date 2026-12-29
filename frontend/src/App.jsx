@@ -21,6 +21,12 @@ import TopListenedView from './components/TopListenedView';
 import TrackGrid from './components/TrackGrid';
 import YouTubePlayer from './components/YouTubePlayer';
 
+const MODOS_SINTONIA = [
+  { id: '', label: '✦ Para vos', title: 'Equilibrio entre tus artistas favoritos y descubrimientos afines' },
+  { id: 'CONOCIDAS', label: '★ Mis artistas', title: 'Priorizar otras canciones de los artistas que ya te gustan o más escuchás' },
+  { id: 'DESCUBRIR', label: '🧭 Descubrir', title: 'Priorizar artistas nuevos con el mismo sonido de lo que estás escuchando' },
+];
+
 const MODOS_ANIMO = [
   {
     id: 'ruta',
@@ -99,17 +105,36 @@ function mezclarMetadataSinPisarActual(prev, data) {
   };
 }
 
-function necesitaRecargaRecomendaciones(cola, actualId, catObjetivo, usaGeminiIa) {
+function necesitaRecargaRecomendaciones(cola, actualTrackOId, catObjetivo, usaGeminiIa) {
+  const esObjeto = Boolean(actualTrackOId && typeof actualTrackOId === 'object');
+  const actualId = esObjeto ? actualTrackOId.id : actualTrackOId;
   const delEstilo = (cola || []).filter(
     (t) => t.id !== actualId && (!catObjetivo || t.categoria === catObjetivo)
   );
   if (delEstilo.length < 10) return true;
-  if (!usaGeminiIa) return false;
+
+  const actualTrack = esObjeto
+    ? actualTrackOId
+    : (cola || []).find((t) => t.id === actualId);
+  const artistaActualLower = actualTrack?.artista?.trim().toLowerCase() || '';
+
   const top12 = delEstilo.slice(0, 12);
-  const geminiEnTop12 = top12.filter((t) =>
-    (t.etiqueta || '').toLowerCase().startsWith('gemini ia')
-  ).length;
-  return geminiEnTop12 < 4;
+  const curadosEnTop12 = top12.filter((t) => {
+    const etq = (t.etiqueta || '').toLowerCase();
+    return etq.startsWith('gemini ia') || etq.startsWith('youtube mix');
+  }).length;
+  if (curadosEnTop12 < 5) return true;
+
+  if (artistaActualLower) {
+    const conectados = top12.filter((t) => {
+      const etq = (t.etiqueta || '').toLowerCase();
+      const art = (t.artista || '').toLowerCase();
+      return etq.includes(artistaActualLower) || art.includes(artistaActualLower);
+    }).length;
+    if (conectados < 2) return true;
+  }
+
+  return false;
 }
 
 export default function App() {
@@ -117,6 +142,7 @@ export default function App() {
   const [categoria, setCategoria] = useState('');
   const [categoriaFav, setCategoriaFav] = useState('');
   const [modoAnimo, setModoAnimo] = useState('');
+  const [sintonia, setSintonia] = useState('');
   const [soloFavoritos, setSoloFavoritos] = useState(false);
   const [estado, setEstado] = useState(ESTADO_VACIO);
   const [auth, setAuth] = useState({
@@ -163,6 +189,11 @@ export default function App() {
   const ultimoAutoDescubrirTsRef = useRef(0);
   const escuchaAccRef = useRef({ trackId: null, segundos: 0 });
   const seleccionSeqRef = useRef(0);
+  const sintoniaRef = useRef('');
+
+  useEffect(() => {
+    sintoniaRef.current = sintonia;
+  }, [sintonia]);
 
   useEffect(() => {
     estadoActualRef.current = estado.actual;
@@ -206,7 +237,8 @@ export default function App() {
     setError('');
     try {
       const idPrevio = idPrevioInicial ?? estadoActualRef.current?.id ?? null;
-      const estadoData = await obtenerEstado('', idPrevio);
+      const sintoniaActiva = sintoniaRef.current;
+      const estadoData = await obtenerEstado('', idPrevio, sintoniaActiva);
       setEstado((prev) => {
         if (seleccionSeqRef.current !== seq) {
           return mezclarMetadataSinPisarActual(prev, estadoData);
@@ -225,6 +257,10 @@ export default function App() {
       }
 
       const idActivo = idPrevio || estadoData?.actual?.id;
+      const trackActivo =
+        (estadoActualRef.current?.id === idActivo ? estadoActualRef.current : null) ||
+        estadoData?.actual ||
+        idActivo;
       const catActiva = estadoActualRef.current?.categoria || estadoData?.actual?.categoria;
       if (
         seleccionSeqRef.current === seq &&
@@ -232,14 +268,14 @@ export default function App() {
         !autoDescubriendoRef.current &&
         necesitaRecargaRecomendaciones(
           estadoData?.cola,
-          idActivo,
+          trackActivo,
           catActiva,
           Boolean(estadoData?.usaGeminiIa)
         )
       ) {
         autoDescubriendoRef.current = true;
         ultimoAutoDescubrirTsRef.current = Date.now();
-        descubrirVideos('', '', idActivo)
+        descubrirVideos('', '', idActivo, '', sintoniaRef.current)
           .then((res) => {
             if (res?.nuevosAgregados > 0 && res.estado) {
               setEstado((prev) => {
@@ -428,11 +464,13 @@ export default function App() {
     };
   }, [enviarEscuchaPendiente]);
 
-  const cargarEstado = useCallback(async (cat, actualId, conservarCola = false, seqEsperado = null) => {
-    const seq = seqEsperado ?? seleccionSeqRef.current;
-    setError('');
-    try {
-      const data = await obtenerEstado(cat, actualId);
+  const cargarEstado = useCallback(
+    async (cat, actualId, conservarCola = false, seqEsperado = null, sintoniaOverride = null) => {
+      const seq = seqEsperado ?? seleccionSeqRef.current;
+      const sintoniaActiva = sintoniaOverride ?? sintoniaRef.current;
+      setError('');
+      try {
+        const data = await obtenerEstado(cat, actualId, sintoniaActiva);
       setEstado((prev) => {
         if (seleccionSeqRef.current !== seq) {
           return mezclarMetadataSinPisarActual(prev, data);
@@ -522,14 +560,14 @@ export default function App() {
           ahoraMs - ultimoAutoDescubrirTsRef.current >= 22000 &&
           necesitaRecargaRecomendaciones(
             data.cola,
-            siguienteTrack.id,
+            siguienteTrack,
             catRef,
             Boolean(data.usaGeminiIa)
           )
         ) {
           autoDescubriendoRef.current = true;
           ultimoAutoDescubrirTsRef.current = ahoraMs;
-          descubrirVideos(categoria, '', siguienteTrack.id)
+          descubrirVideos(categoria, '', siguienteTrack.id, '', sintoniaRef.current)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => {
@@ -651,7 +689,13 @@ export default function App() {
           setProgreso({ current: 0, duration: 0 });
         }
 
-        const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
+        const nuevoEstado = await votarTrack(
+          targetId,
+          tipo,
+          categoria,
+          estado.actual?.id,
+          sintoniaRef.current
+        );
         setEstado((prev) => {
           if (seleccionSeqRef.current !== miSeq) {
             return mezclarMetadataSinPisarActual(prev, nuevoEstado);
@@ -677,14 +721,14 @@ export default function App() {
           ahoraMs - ultimoAutoDescubrirTsRef.current >= 22000 &&
           necesitaRecargaRecomendaciones(
             nuevoEstado.cola,
-            trackRef?.id,
+            trackRef || trackRef?.id,
             catRef,
             nuevoEstado.usaGeminiIa
           )
         ) {
           autoDescubriendoRef.current = true;
           ultimoAutoDescubrirTsRef.current = ahoraMs;
-          descubrirVideos(categoria, '', trackRef?.id)
+          descubrirVideos(categoria, '', trackRef?.id, '', sintoniaRef.current)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => {
@@ -750,7 +794,13 @@ export default function App() {
       });
 
       try {
-        const nuevoEstado = await votarTrack(targetId, tipo, categoria, estado.actual?.id);
+        const nuevoEstado = await votarTrack(
+          targetId,
+          tipo,
+          categoria,
+          estado.actual?.id,
+          sintoniaRef.current
+        );
         setEstado((prev) => ({
           ...nuevoEstado,
           actual: prev.actual || nuevoEstado.actual,
@@ -764,14 +814,14 @@ export default function App() {
           ahoraLikeMs - ultimoAutoDescubrirTsRef.current >= 22000 &&
           necesitaRecargaRecomendaciones(
             nuevoEstado.cola,
-            estado.actual?.id,
+            estado.actual || estado.actual?.id,
             categoria || estado.actual?.categoria,
             nuevoEstado.usaGeminiIa
           )
         ) {
           autoDescubriendoRef.current = true;
           ultimoAutoDescubrirTsRef.current = ahoraLikeMs;
-          descubrirVideos(categoria, '', estado.actual?.id)
+          descubrirVideos(categoria, '', estado.actual?.id, '', sintoniaRef.current)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => {
@@ -881,17 +931,17 @@ export default function App() {
         const ahoraElegirMs = Date.now();
         if (!catElegida || autoDescubriendoRef.current) return;
         if (
-          ahoraElegirMs - ultimoAutoDescubrirTsRef.current >= 18000 &&
+          ahoraElegirMs - ultimoAutoDescubrirTsRef.current >= 8000 &&
           necesitaRecargaRecomendaciones(
             data?.cola,
-            id,
+            trackElegido || data?.actual || id,
             catElegida,
             Boolean(data?.usaGeminiIa ?? estado.usaGeminiIa)
           )
         ) {
           autoDescubriendoRef.current = true;
           ultimoAutoDescubrirTsRef.current = ahoraElegirMs;
-          descubrirVideos(categoria || catElegida, '', id)
+          descubrirVideos(categoria || catElegida, '', id, '', sintoniaRef.current)
             .then((res) => {
               if (res?.nuevosAgregados > 0 && res.estado) {
                 setEstado((prev) => {
@@ -935,6 +985,16 @@ export default function App() {
     cargarEstado(nuevaCat, estado.actual?.id, false);
   }
 
+  function cambiarSintonia(nuevaSintonia) {
+    setVista('inicio');
+    setBusquedaActiva(null);
+    setSoloFavoritos(false);
+    setSintonia(nuevaSintonia);
+    sintoniaRef.current = nuevaSintonia;
+    setOffsetSiguiente(0);
+    cargarEstado(categoria, estado.actual?.id, false, null, nuevaSintonia);
+  }
+
   function alternarModoAnimo(idModo) {
     setVista('inicio');
     setBusquedaActiva(null);
@@ -954,7 +1014,7 @@ export default function App() {
         const seq = seleccionSeqRef.current;
         autoDescubriendoRef.current = true;
         ultimoAutoDescubrirTsRef.current = Date.now();
-        descubrirVideos(modo.categorias[0], '', estado.actual?.id)
+        descubrirVideos(modo.categorias[0], '', estado.actual?.id, '', sintoniaRef.current)
           .then((res) => {
             if (res?.nuevosAgregados > 0 && res.estado) {
               setEstado((prev) => {
@@ -1001,7 +1061,7 @@ export default function App() {
     setVista('inicio');
     try {
       // Búsqueda siempre global (sin quedar bloqueada por un chip de género previo)
-      const res = await descubrirVideos('', terminoLimpio, estado.actual?.id);
+      const res = await descubrirVideos('', terminoLimpio, estado.actual?.id, '', sintoniaRef.current);
       setEstado((prev) => ({
         ...res.estado,
         actual: prev.actual || res.estado.actual,
@@ -1062,7 +1122,13 @@ export default function App() {
     setBusquedaActiva(null);
     try {
       const idsEnPantalla = listaVisible.map((t) => t.id).join(',');
-      const res = await descubrirVideos(categoria, '', estado.actual?.id, idsEnPantalla);
+      const res = await descubrirVideos(
+        categoria,
+        '',
+        estado.actual?.id,
+        idsEnPantalla,
+        sintoniaRef.current
+      );
       setEstado((prev) => ({
         ...res.estado,
         actual: prev.actual || res.estado.actual,
@@ -1089,6 +1155,8 @@ export default function App() {
     setCategoria('');
     setCategoriaFav('');
     setModoAnimo('');
+    setSintonia('');
+    sintoniaRef.current = '';
     setBusquedaActiva(null);
     setConsulta('');
     setHistorialIds([]);
@@ -1129,6 +1197,8 @@ export default function App() {
     setBusquedaActiva(null);
     setConsulta('');
     setSoloFavoritos(false);
+    setSintonia('');
+    sintoniaRef.current = '';
     setAviso('');
     setError('');
     setMensajeAuth('Cerraste la sesión.');
@@ -1889,6 +1959,24 @@ export default function App() {
 
             {vista === 'inicio' && !busquedaActiva ? (
               <>
+                <div className="tuner-bar" role="group" aria-label="Sintonía del recomendador">
+                  {MODOS_SINTONIA.map((modo) => {
+                    const activo = sintonia === modo.id;
+                    return (
+                      <button
+                        key={modo.id || 'para-vos'}
+                        type="button"
+                        title={modo.title}
+                        aria-pressed={activo}
+                        className={`tuner-pill ${activo ? 'tuner-pill--active' : ''}`}
+                        onClick={() => cambiarSintonia(modo.id)}
+                      >
+                        {modo.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div className="mood-bar" role="group" aria-label="Modos de ánimo">
                   {MODOS_ANIMO.map((modo) => {
                     const activo = modoAnimo === modo.id;

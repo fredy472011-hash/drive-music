@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -58,6 +59,7 @@ public class CatalogoService {
     private final YouTubeDiscoveryService discoveryService;
     private final JdbcTemplate jdbcTemplate;
     private final RestClient oembedClient;
+    private final ConcurrentHashMap<String, ConcurrentHashMap<String, Integer>> impresionesPorUsuario = new ConcurrentHashMap<>();
 
     public CatalogoService(
             TrackRepository trackRepository,
@@ -198,8 +200,13 @@ public class CatalogoService {
 
     @Transactional
     public EstadoRecomendacion obtenerEstado(String usuarioId, Categoria filtro, String actualId) {
+        return obtenerEstado(usuarioId, filtro, actualId, null);
+    }
+
+    @Transactional
+    public EstadoRecomendacion obtenerEstado(String usuarioId, Categoria filtro, String actualId, String sintonia) {
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
-        return construirEstado(perfil, filtro, actualId, null);
+        return construirEstado(perfil, filtro, actualId, null, sintonia);
     }
 
     @Transactional
@@ -209,6 +216,17 @@ public class CatalogoService {
             TipoVoto tipo,
             Categoria filtro,
             String actualId) {
+        return registrarVoto(usuarioId, trackId, tipo, filtro, actualId, null);
+    }
+
+    @Transactional
+    public EstadoRecomendacion registrarVoto(
+            String usuarioId,
+            String trackId,
+            TipoVoto tipo,
+            Categoria filtro,
+            String actualId,
+            String sintonia) {
         TrackEntity track = trackRepository.findById(trackId)
                 .orElseThrow(() -> new NoSuchElementException("No existe el track " + trackId));
 
@@ -222,7 +240,7 @@ public class CatalogoService {
                     perfil.ajustarAfinidad(track.getCategoria(), 2);
                     perfilRepository.save(perfil);
                 }
-                return construirEstado(perfil, filtro, sonandoId, null);
+                return construirEstado(perfil, filtro, sonandoId, null, sintonia);
             }
             case UNLIKE -> {
                 long borrados = interaccionRepository.deleteByUsuarioIdAndTrackIdAndTipo(perfil.getId(), track.getId(), TipoVoto.LIKE);
@@ -233,23 +251,23 @@ public class CatalogoService {
                         perfilRepository.save(perfil);
                     }
                 }
-                return construirEstado(perfil, filtro, sonandoId, null);
+                return construirEstado(perfil, filtro, sonandoId, null, sintonia);
             }
             case DISLIKE -> {
                 interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), TipoVoto.DISLIKE));
                 perfil.ajustarAfinidad(track.getCategoria(), -2);
                 perfilRepository.save(perfil);
                 if (!sonandoId.equals(trackId)) {
-                    return construirEstado(perfil, filtro, sonandoId, null);
+                    return construirEstado(perfil, filtro, sonandoId, null, sintonia);
                 }
-                return construirEstado(perfil, filtro, null, trackId);
+                return construirEstado(perfil, filtro, null, trackId, sintonia);
             }
             case SKIP -> {
                 interaccionRepository.save(new InteraccionEntity(perfil.getId(), track.getId(), TipoVoto.SKIP));
-                return construirEstado(perfil, filtro, null, trackId);
+                return construirEstado(perfil, filtro, null, trackId, sintonia);
             }
         }
-        return construirEstado(perfil, filtro, sonandoId, null);
+        return construirEstado(perfil, filtro, sonandoId, null, sintonia);
     }
 
     @Transactional
@@ -346,12 +364,12 @@ public class CatalogoService {
 
     @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta) {
-        return descubrirNuevos(usuarioId, filtro, consulta, null, null);
+        return descubrirNuevos(usuarioId, filtro, consulta, null, null, null);
     }
 
     @Transactional
     public DescubrirResponse descubrirNuevos(String usuarioId, Categoria filtro, String consulta, String actualId) {
-        return descubrirNuevos(usuarioId, filtro, consulta, actualId, null);
+        return descubrirNuevos(usuarioId, filtro, consulta, actualId, null, null);
     }
 
     @Transactional
@@ -361,6 +379,17 @@ public class CatalogoService {
             String consulta,
             String actualId,
             String rotarIdsCsv) {
+        return descubrirNuevos(usuarioId, filtro, consulta, actualId, rotarIdsCsv, null);
+    }
+
+    @Transactional
+    public DescubrirResponse descubrirNuevos(
+            String usuarioId,
+            Categoria filtro,
+            String consulta,
+            String actualId,
+            String rotarIdsCsv,
+            String sintonia) {
         UsuarioPerfilEntity perfil = obtenerOCrearPerfil(usuarioId, "Fredy (Local)", "", "");
         List<TrackEntity> todos = new ArrayList<>(trackRepository.findAll());
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
@@ -468,12 +497,25 @@ public class CatalogoService {
                 if (resultadosBusqueda.size() >= 16) break;
             }
         } else {
+            TrackEntity anclaPersonal = buscarAnclaPersonal(
+                    tracksPorId,
+                    tiempos,
+                    interacciones,
+                    bloqueados,
+                    clavesCancionesBloqueadas,
+                    artistasRechazadosNetos,
+                    filtroEfectivo,
+                    actualTrack
+            );
             var resultado = discoveryService.descubrirContextual(
                     filtroEfectivo,
                     semillas,
                     null,
                     actualTrack != null ? actualTrack.getArtista() : null,
                     actualTrack != null ? actualTrack.getTitulo() : null,
+                    actualTrack != null ? actualTrack.getYoutubeId() : null,
+                    anclaPersonal != null ? anclaPersonal.getYoutubeId() : null,
+                    anclaPersonal != null ? anclaPersonal.getArtista() : null,
                     artistasFavoritos,
                     ultimasCancionesFav,
                     topCancionesEscuchadas,
@@ -504,9 +546,46 @@ public class CatalogoService {
                 idConservar,
                 null,
                 esBusqueda ? Set.of() : recienAgregadosIds,
-                esBusqueda ? Set.of() : rotarIds
+                esBusqueda ? Set.of() : rotarIds,
+                sintonia
         );
         return new DescubrirResponse(agregados, fuente, estado, resultadosBusqueda);
+    }
+
+    private TrackEntity buscarAnclaPersonal(
+            Map<String, TrackEntity> tracksPorId,
+            List<TiempoEscuchaEntity> tiempos,
+            List<InteraccionEntity> interacciones,
+            Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas,
+            Set<String> artistasRechazadosNetos,
+            Categoria filtroEfectivo,
+            TrackEntity actualTrack) {
+        String claveArtistaActual = actualTrack != null ? claveArtistaPrincipal(actualTrack.getArtista()) : null;
+
+        for (TiempoEscuchaEntity te : tiempos) {
+            if (te.getSegundosEscuchados() < 45L) continue;
+            TrackEntity t = tracksPorId.get(te.getTrackId());
+            if (t == null || estaBloqueado(t, bloqueados, clavesCancionesBloqueadas)) continue;
+            if (filtroEfectivo != null && t.getCategoria() != filtroEfectivo) continue;
+            String clave = claveArtistaPrincipal(t.getArtista());
+            if (artistasRechazadosNetos.contains(clave)) continue;
+            if (claveArtistaActual != null && claveArtistaActual.equals(clave)) continue;
+            return t;
+        }
+
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() != TipoVoto.LIKE) continue;
+            TrackEntity t = tracksPorId.get(inter.getTrackId());
+            if (t == null || estaBloqueado(t, bloqueados, clavesCancionesBloqueadas)) continue;
+            if (filtroEfectivo != null && t.getCategoria() != filtroEfectivo) continue;
+            String clave = claveArtistaPrincipal(t.getArtista());
+            if (artistasRechazadosNetos.contains(clave)) continue;
+            if (claveArtistaActual != null && claveArtistaActual.equals(clave)) continue;
+            return t;
+        }
+
+        return null;
     }
 
     private int puntajeRelevanciaBusqueda(TrackEntity track, String consulta) {
@@ -584,7 +663,16 @@ public class CatalogoService {
             Categoria filtro,
             String actualId,
             String excluirId) {
-        return construirEstado(perfil, filtro, actualId, excluirId, Set.of(), Set.of());
+        return construirEstado(perfil, filtro, actualId, excluirId, Set.of(), Set.of(), null);
+    }
+
+    private EstadoRecomendacion construirEstado(
+            UsuarioPerfilEntity perfil,
+            Categoria filtro,
+            String actualId,
+            String excluirId,
+            String sintonia) {
+        return construirEstado(perfil, filtro, actualId, excluirId, Set.of(), Set.of(), sintonia);
     }
 
     private EstadoRecomendacion construirEstado(
@@ -593,8 +681,10 @@ public class CatalogoService {
             String actualId,
             String excluirId,
             Set<String> recienAgregadosIds,
-            Set<String> rotarIds) {
+            Set<String> rotarIds,
+            String sintonia) {
 
+        String modoSintonia = normalizarSintonia(sintonia);
         List<InteraccionEntity> interacciones = interaccionRepository.findByUsuarioIdOrderByCreadoEnDesc(perfil.getId());
         List<TrackEntity> todos = trackRepository.findAll();
         InteraccionesUsuarioResumen resumen = resumirInteracciones(todos, interacciones);
@@ -612,6 +702,7 @@ public class CatalogoService {
         Map<String, Instant> ultimaEscuchaPorTrack = new HashMap<>();
         Map<String, Long> segundosPorTrack = new HashMap<>();
         Map<String, Integer> reproduccionesPorTrack = new HashMap<>();
+        Map<String, Integer> completadasPorArtista = new HashMap<>();
         long segundosTotales = 0L;
 
         for (TiempoEscuchaEntity te : tiempos) {
@@ -626,6 +717,7 @@ public class CatalogoService {
             }
             if (te.getReproducciones() > 0) {
                 reproduccionesPorTrack.put(track.getId(), te.getReproducciones());
+                completadasPorArtista.merge(claveArtistaPrincipal(track.getArtista()), te.getReproducciones(), Integer::sum);
             }
             if (te.getUltimaEscucha() != null) {
                 ultimaEscuchaPorTrack.put(track.getId(), te.getUltimaEscucha());
@@ -650,6 +742,24 @@ public class CatalogoService {
         Map<Categoria, Integer> mapaAfinidad = mapaAfinidad(perfil);
         Instant ahora = Instant.now();
 
+        Set<String> artistasSesionReciente = extraerArtistasSesionReciente(
+                tracksPorId, tiempos, interacciones, bloqueados, clavesCancionesBloqueadas, artistasRechazadosNetos, ahora
+        );
+        Map<String, Integer> quickSkipsPorArtista = new HashMap<>();
+        for (String skippedTrackId : resumen.ultimoSkipPorTrack().keySet()) {
+            if (segundosPorTrack.getOrDefault(skippedTrackId, 0L) < 20L) {
+                TrackEntity skippedTrack = tracksPorId.get(skippedTrackId);
+                if (skippedTrack != null) {
+                    quickSkipsPorArtista.merge(claveArtistaPrincipal(skippedTrack.getArtista()), 1, Integer::sum);
+                }
+            }
+        }
+        ConcurrentHashMap<String, Integer> impresionesUsuario = impresionesPorUsuario.computeIfAbsent(
+                perfil.getId(),
+                k -> new ConcurrentHashMap<>()
+        );
+        boolean sinFiltroExplicito = filtro == null;
+
         List<TrackEntity> disponibles = new ArrayList<>(todos.stream()
                 .filter(t -> !estaBloqueado(t, bloqueados, clavesCancionesBloqueadas))
                 .filter(t -> !favoritosIds.contains(t.getId()))
@@ -667,22 +777,29 @@ public class CatalogoService {
                                     perfil,
                                     null,
                                     null,
+                                    sinFiltroExplicito,
                                     null,
                                     afinidadArtista,
                                     bonoRecienteCat,
                                     segundosPorArtista,
                                     segundosPorCat,
+                                    completadasPorArtista,
+                                    artistasSesionReciente,
                                     ultimaEscuchaPorTrack,
                                     segundosPorTrack,
                                     reproduccionesPorTrack,
                                     resumen.dislikesPorArtista(),
                                     resumen.likesPorArtista(),
                                     resumen.skipsPorArtista(),
+                                    quickSkipsPorArtista,
                                     resumen.ultimoDislikePorArtista(),
+                                    resumen.ultimoSkipPorTrack(),
                                     artistasRechazadosNetos,
                                     vistos,
+                                    impresionesUsuario,
                                     recienAgregadosIds,
                                     rotarIds,
+                                    modoSintonia,
                                     ahora,
                                     false
                             )).reversed()
@@ -745,22 +862,29 @@ public class CatalogoService {
                     perfil,
                     idActualElegido,
                     estiloActivo,
+                    sinFiltroExplicito,
                     claveArtistaActual,
                     afinidadArtista,
                     bonoRecienteCat,
                     segundosPorArtista,
                     segundosPorCat,
+                    completadasPorArtista,
+                    artistasSesionReciente,
                     ultimaEscuchaPorTrack,
                     segundosPorTrack,
                     reproduccionesPorTrack,
                     resumen.dislikesPorArtista(),
                     resumen.likesPorArtista(),
                     resumen.skipsPorArtista(),
+                    quickSkipsPorArtista,
                     resumen.ultimoDislikePorArtista(),
+                    resumen.ultimoSkipPorTrack(),
                     artistasRechazadosNetos,
                     vistos,
+                    impresionesUsuario,
                     recienAgregadosIds,
                     rotarIds,
+                    modoSintonia,
                     ahora,
                     tieneContextoVivo
             ));
@@ -778,8 +902,10 @@ public class CatalogoService {
                 estiloActivo,
                 claveArtistaActual,
                 afinidadArtista,
+                resumen.likesPorArtista(),
                 segundosPorArtista,
-                tieneContextoVivo
+                tieneContextoVivo,
+                modoSintonia
         ));
 
         // Si la canción actual no tiene LIKE ni DISLIKE, la dejamos al final de la cola completa (fuera del Top 12)
@@ -793,6 +919,8 @@ public class CatalogoService {
         List<Track> listaEstable = candidatos.stream()
                 .map(this::toDto)
                 .toList();
+
+        registrarImpresionesTop12(impresionesUsuario, listaEstable, actual);
 
         return new EstadoRecomendacion(
                 actual != null ? toDto(actual) : null,
@@ -808,6 +936,76 @@ public class CatalogoService {
         );
     }
 
+    private void registrarImpresionesTop12(
+            ConcurrentHashMap<String, Integer> impresionesUsuario,
+            List<Track> listaEstable,
+            TrackEntity actual) {
+        int topLimit = Math.min(12, listaEstable.size());
+        for (int i = 0; i < topLimit; i++) {
+            impresionesUsuario.merge(listaEstable.get(i).id(), 1, Integer::sum);
+        }
+        if (actual != null) {
+            impresionesUsuario.put(actual.getId(), 0);
+        }
+        if (impresionesUsuario.size() > 250) {
+            impresionesUsuario.clear();
+        } else if (topLimit > 0) {
+            boolean todosSaturados = true;
+            for (int i = 0; i < topLimit; i++) {
+                if (impresionesUsuario.getOrDefault(listaEstable.get(i).id(), 0) <= 10) {
+                    todosSaturados = false;
+                    break;
+                }
+            }
+            if (todosSaturados) {
+                impresionesUsuario.replaceAll((k, v) -> Math.max(0, v - 6));
+            }
+        }
+    }
+
+    private Set<String> extraerArtistasSesionReciente(
+            Map<String, TrackEntity> tracksPorId,
+            List<TiempoEscuchaEntity> tiempos,
+            List<InteraccionEntity> interacciones,
+            Set<String> bloqueados,
+            Set<String> clavesCancionesBloqueadas,
+            Set<String> artistasRechazadosNetos,
+            Instant ahora) {
+        Set<String> artistas = new HashSet<>();
+        for (TiempoEscuchaEntity te : tiempos) {
+            if (te.getSegundosEscuchados() < 25L || te.getUltimaEscucha() == null) continue;
+            if (Duration.between(te.getUltimaEscucha(), ahora).toMinutes() >= 45L) continue;
+            TrackEntity t = tracksPorId.get(te.getTrackId());
+            if (t == null || estaBloqueado(t, bloqueados, clavesCancionesBloqueadas)) continue;
+            String clave = claveArtistaPrincipal(t.getArtista());
+            if (!artistasRechazadosNetos.contains(clave)) {
+                artistas.add(clave);
+            }
+        }
+        for (InteraccionEntity inter : interacciones) {
+            if (inter.getTipo() != TipoVoto.LIKE || inter.getCreadoEn() == null) continue;
+            if (Duration.between(inter.getCreadoEn(), ahora).toMinutes() >= 45L) continue;
+            TrackEntity t = tracksPorId.get(inter.getTrackId());
+            if (t == null || estaBloqueado(t, bloqueados, clavesCancionesBloqueadas)) continue;
+            String clave = claveArtistaPrincipal(t.getArtista());
+            if (!artistasRechazadosNetos.contains(clave)) {
+                artistas.add(clave);
+            }
+        }
+        return artistas;
+    }
+
+    static String normalizarSintonia(String sintonia) {
+        if (sintonia == null || sintonia.isBlank()) {
+            return "EQUILIBRADO";
+        }
+        String norm = sintonia.trim().toUpperCase(Locale.ROOT);
+        if ("CONOCIDAS".equals(norm) || "DESCUBRIR".equals(norm)) {
+            return norm;
+        }
+        return "EQUILIBRADO";
+    }
+
     /**
      * Diversifica por artista manteniendo 100% el estilo que está sonando mientras haya canciones disponibles de ese estilo.
      * Elimina el antiguo zig-zag obligatorio de categorías y permite hasta 2 temas del artista en reproducción / favorito.
@@ -818,8 +1016,10 @@ public class CatalogoService {
             Categoria estiloActivo,
             String claveArtistaActual,
             Map<String, Integer> afinidadArtista,
+            Map<String, Integer> likesPorArtista,
             Map<String, Long> segundosPorArtista,
-            boolean permitirDosDeArtistaPreferido) {
+            boolean permitirDosDeArtistaPreferido,
+            String modoSintonia) {
         if (ordenados.size() <= 2) return ordenados;
 
         List<TrackEntity> mismoEstilo = new ArrayList<>();
@@ -850,8 +1050,10 @@ public class CatalogoService {
                 ultimoArtista,
                 claveArtistaActual,
                 afinidadArtista,
+                likesPorArtista,
                 segundosPorArtista,
-                permitirDosDeArtistaPreferido
+                permitirDosDeArtistaPreferido,
+                modoSintonia
         );
         ultimoArtista = seleccionarRespetandoCupoTop12(
                 otrosEstilos,
@@ -861,8 +1063,10 @@ public class CatalogoService {
                 ultimoArtista,
                 claveArtistaActual,
                 afinidadArtista,
+                likesPorArtista,
                 segundosPorArtista,
-                permitirDosDeArtistaPreferido
+                permitirDosDeArtistaPreferido,
+                modoSintonia
         );
 
         // Fase 2: Agregar el resto del catálogo fuera del Top 12 y al fondo los penalizados (rechazados/vistos)
@@ -881,8 +1085,10 @@ public class CatalogoService {
             String ultimoArtistaInicial,
             String claveArtistaActual,
             Map<String, Integer> afinidadArtista,
+            Map<String, Integer> likesPorArtista,
             Map<String, Long> segundosPorArtista,
-            boolean permitirDosDeArtistaPreferido) {
+            boolean permitirDosDeArtistaPreferido,
+            String modoSintonia) {
         List<TrackEntity> pendientes = new ArrayList<>(grupo);
         String ultimoArtista = ultimoArtistaInicial;
 
@@ -895,7 +1101,10 @@ public class CatalogoService {
             int elegidoIdx = -1;
             for (int i = 0; i < pendientes.size(); i++) {
                 String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
-                int maxCupo = cupoMaximoArtistaTop12(clave, claveArtistaActual, afinidadArtista, segundosPorArtista, permitirDosDeArtistaPreferido);
+                int maxCupo = cupoMaximoArtistaTop12(
+                        clave, claveArtistaActual, afinidadArtista, likesPorArtista,
+                        segundosPorArtista, permitirDosDeArtistaPreferido, modoSintonia
+                );
                 if (conteoArtistaTop12.getOrDefault(clave, 0) < maxCupo && !clave.equals(ultimoArtista)) {
                     elegidoIdx = i;
                     break;
@@ -904,7 +1113,10 @@ public class CatalogoService {
             if (elegidoIdx == -1) {
                 for (int i = 0; i < pendientes.size(); i++) {
                     String clave = claveArtistaPrincipal(pendientes.get(i).getArtista());
-                    int maxCupo = cupoMaximoArtistaTop12(clave, claveArtistaActual, afinidadArtista, segundosPorArtista, permitirDosDeArtistaPreferido);
+                    int maxCupo = cupoMaximoArtistaTop12(
+                            clave, claveArtistaActual, afinidadArtista, likesPorArtista,
+                            segundosPorArtista, permitirDosDeArtistaPreferido, modoSintonia
+                    );
                     if (conteoArtistaTop12.getOrDefault(clave, 0) < maxCupo) {
                         elegidoIdx = i;
                         break;
@@ -932,8 +1144,16 @@ public class CatalogoService {
             String claveArtista,
             String claveArtistaActual,
             Map<String, Integer> afinidadArtista,
+            Map<String, Integer> likesPorArtista,
             Map<String, Long> segundosPorArtista,
-            boolean permitirDosDeArtistaPreferido) {
+            boolean permitirDosDeArtistaPreferido,
+            String modoSintonia) {
+        boolean esArtistaConocido = likesPorArtista.getOrDefault(claveArtista, 0) > 0
+                || segundosPorArtista.getOrDefault(claveArtista, 0L) >= 60L
+                || claveArtista.equals(claveArtistaActual);
+        if ("CONOCIDAS".equals(modoSintonia) && esArtistaConocido) {
+            return 3;
+        }
         if (!permitirDosDeArtistaPreferido) {
             return 1;
         }
@@ -1264,52 +1484,78 @@ public class CatalogoService {
             UsuarioPerfilEntity perfil,
             String idActual,
             Categoria estiloActivo,
+            boolean sinFiltroExplicito,
             String claveArtistaActual,
             Map<String, Integer> afinidadArtista,
             Map<Categoria, Integer> bonoRecienteCat,
             Map<String, Long> segundosPorArtista,
             Map<Categoria, Long> segundosPorCat,
+            Map<String, Integer> completadasPorArtista,
+            Set<String> artistasSesionReciente,
             Map<String, Instant> ultimaEscuchaPorTrack,
             Map<String, Long> segundosPorTrack,
             Map<String, Integer> reproduccionesPorTrack,
             Map<String, Integer> dislikesPorArtista,
             Map<String, Integer> likesPorArtista,
             Map<String, Integer> skipsPorArtista,
+            Map<String, Integer> quickSkipsPorArtista,
             Map<String, Instant> ultimoDislikePorArtista,
+            Map<String, Instant> ultimoSkipPorTrack,
             Set<String> artistasRechazadosNetos,
             Set<String> vistos,
+            Map<String, Integer> impresionesUsuario,
             Set<String> recienAgregadosIds,
             Set<String> rotarIds,
+            String modoSintonia,
             Instant ahora,
             boolean aplicarVariacionViva) {
 
         String claveArtista = claveArtistaPrincipal(track.getArtista());
-        int bonoEstiloActivo = (estiloActivo != null && track.getCategoria() == estiloActivo) ? 1400 : 0;
+        int bonoEstiloActivo = 0;
+        if (estiloActivo != null && track.getCategoria() == estiloActivo) {
+            bonoEstiloActivo = 1400;
+        } else if (sinFiltroExplicito
+                && estiloActivo != null
+                && YouTubeDiscoveryService.esFamiliaNocturna(estiloActivo)
+                && YouTubeDiscoveryService.esFamiliaNocturna(track.getCategoria())) {
+            bonoEstiloActivo = 950;
+        }
         int bonoMismoArtista = (claveArtistaActual != null && claveArtistaActual.equals(claveArtista)) ? 260 : 0;
 
-        // Prioridad fuerte a recomendaciones curadas DIRECTAMENTE para la canción/artista que suena (Gemini IA o Deezer de la misma semilla)
+        // 1. Grafo de Co-visitación y Contexto (YouTube Music Automix + Gemini IA + Deezer de la misma semilla)
         int bonoContextoCurado = 0;
         String etLower = track.getEtiqueta() == null ? "" : track.getEtiqueta().toLowerCase(Locale.ROOT).trim();
-        if (claveArtistaActual != null && !claveArtistaActual.isBlank()) {
-            if (etLower.startsWith("gemini ia")) {
+        if (etLower.startsWith("gemini ia")) {
+            bonoContextoCurado += (claveArtistaActual != null && !claveArtistaActual.isBlank()) ? 580 : 220;
+        } else if (etLower.startsWith("youtube mix")) {
+            if (claveArtistaActual != null && !claveArtistaActual.isBlank() && etLower.contains(claveArtistaActual)) {
                 bonoContextoCurado += 560;
-            } else if (etLower.startsWith("más de ") || etLower.startsWith("porque escuchás ") || etLower.startsWith("similar a ")) {
+            } else if (mencionaArtistaDeSesionOAfin(etLower, artistasSesionReciente, afinidadArtista, segundosPorArtista)) {
+                bonoContextoCurado += 350;
+            } else {
+                bonoContextoCurado += 240;
+            }
+        } else if (claveArtistaActual != null && !claveArtistaActual.isBlank()) {
+            if (etLower.startsWith("más de ") || etLower.startsWith("porque escuchás ") || etLower.startsWith("similar a ")) {
                 if (etLower.contains(claveArtistaActual)) {
                     bonoContextoCurado += etLower.startsWith("más de ") ? 340 : 310;
                 } else {
-                    // Evitar que semillas viejas distintas (ej. Miley Cyrus o Feid) tapen la onda de Michael Jackson
+                    // Evitar que semillas viejas distintas (ej. Miley Cyrus o Feid) tapen la onda del artista actual
                     bonoContextoCurado -= 220;
                 }
             }
-        } else if (etLower.startsWith("gemini ia")) {
-            bonoContextoCurado += 220;
         }
 
-        // Sin el antiguo tope de Math.min(afinidad, 10) para respetar la proporción real de gustos (ej. POP +30 vs PHONK +12)
+        // 2. Vector de Contexto de Sesión Corta (últimos 45 min)
+        int bonoSesionReciente = (!artistasRechazadosNetos.contains(claveArtista)
+                && artistasSesionReciente.contains(claveArtista)) ? 180 : 0;
+
+        // 3. Watch-Time esperado + tasa de finalización
         int pesoCategoria = perfil.obtenerAfinidad(track.getCategoria()) * 5;
         int pesoReciente = bonoRecienteCat.getOrDefault(track.getCategoria(), 0);
         int pesoArtista = Math.min(afinidadArtista.getOrDefault(claveArtista, 0), 24) * 6;
-        int bonoTiempoArtista = (int) Math.min(segundosPorArtista.getOrDefault(claveArtista, 0L) / 60L, 40L) * 6;
+        int bonoTiempoArtista = (int) Math.min(segundosPorArtista.getOrDefault(claveArtista, 0L) / 60L, 40L) * 7
+                + Math.min(completadasPorArtista.getOrDefault(claveArtista, 0), 4) * 45;
         int bonoTiempoCategoria = (int) Math.min(segundosPorCat.getOrDefault(track.getCategoria(), 0L) / 60L, 60L) * 2;
         int penalizacionRecienEscuchada = 0;
         boolean esActual = idActual != null && idActual.equals(track.getId());
@@ -1350,16 +1596,61 @@ public class CatalogoService {
             penalizacionFatigaSkips = -300;
         }
 
+        // 4. Quick-Skip por Artista (< 20s bounce)
+        int penalizacionQuickSkips = 0;
+        if (quickSkipsPorArtista.getOrDefault(claveArtista, 0) >= 2
+                && likesPorArtista.getOrDefault(claveArtista, 0) == 0
+                && segundosPorArtista.getOrDefault(claveArtista, 0L) < 45L) {
+            penalizacionQuickSkips = -420;
+        }
+
+        // 5. Corrección de sesgo de posición / fatiga de impresiones en Top 12
+        int imp = impresionesUsuario.getOrDefault(track.getId(), 0);
+        int penalizacionFatigaImpresion = imp >= 3 ? -80 * Math.min(imp - 2, 8) : 0;
+
+        // 6. Modos de sintonía (CONOCIDAS / DESCUBRIR / EQUILIBRADO)
+        int bonoSintonia = 0;
+        if ("CONOCIDAS".equals(modoSintonia)) {
+            boolean conocida = likesPorArtista.getOrDefault(claveArtista, 0) > 0
+                    || segundosPorArtista.getOrDefault(claveArtista, 0L) >= 60L
+                    || (claveArtistaActual != null && claveArtistaActual.equals(claveArtista));
+            if (conocida) {
+                bonoSintonia = 750;
+            }
+        } else if ("DESCUBRIR".equals(modoSintonia)) {
+            boolean yaConocido = likesPorArtista.getOrDefault(claveArtista, 0) > 0
+                    || (claveArtistaActual != null && claveArtistaActual.equals(claveArtista));
+            if (yaConocido) {
+                bonoSintonia = -950;
+            }
+        }
+
+        // 4b. Decaimiento temporal de SKIP
+        int penalizacionSkip = 0;
+        Instant ultimoSkip = ultimoSkipPorTrack.get(track.getId());
+        if (ultimoSkip != null) {
+            long minutosDesdeSkip = Math.max(0L, Duration.between(ultimoSkip, ahora).toMinutes());
+            if (minutosDesdeSkip < 120L) {
+                penalizacionSkip = -3500;
+            } else if (minutosDesdeSkip < 1440L) {
+                penalizacionSkip = -950;
+            } else if (segundosPorTrack.getOrDefault(track.getId(), 0L) < 20L) {
+                penalizacionSkip = -220;
+            }
+        } else if (vistos.contains(track.getId())) {
+            penalizacionSkip = -3500;
+        }
+
         int bonoFrescura = calcularBonoFrescura(track.getCreadoEn(), ahora);
         int bonoLoteNuevo = recienAgregadosIds.contains(track.getId()) ? 320 : 0;
         int variacionViva = aplicarVariacionViva ? ThreadLocalRandom.current().nextInt(0, 36) : 0;
         int penalizacionRotacion = rotarIds.contains(track.getId()) ? -950 : 0;
-        int penalizacionVisto = vistos.contains(track.getId()) ? -5000 : 0;
 
         return track.getPuntajeBase()
                 + bonoEstiloActivo
                 + bonoMismoArtista
                 + bonoContextoCurado
+                + bonoSesionReciente
                 + pesoCategoria
                 + pesoReciente
                 + pesoArtista
@@ -1370,11 +1661,38 @@ public class CatalogoService {
                 + penalizacionEtiquetaRechazada
                 + penalizacionEnfriamiento
                 + penalizacionFatigaSkips
+                + penalizacionQuickSkips
+                + penalizacionFatigaImpresion
+                + bonoSintonia
                 + bonoFrescura
                 + bonoLoteNuevo
                 + variacionViva
                 + penalizacionRotacion
-                + penalizacionVisto;
+                + penalizacionSkip;
+    }
+
+    private boolean mencionaArtistaDeSesionOAfin(
+            String etLower,
+            Set<String> artistasSesionReciente,
+            Map<String, Integer> afinidadArtista,
+            Map<String, Long> segundosPorArtista) {
+        if (etLower == null || etLower.isBlank()) return false;
+        for (String art : artistasSesionReciente) {
+            if (art != null && !art.isBlank() && etLower.contains(art)) {
+                return true;
+            }
+        }
+        for (Map.Entry<String, Integer> e : afinidadArtista.entrySet()) {
+            if (e.getValue() > 0 && e.getKey() != null && !e.getKey().isBlank() && etLower.contains(e.getKey())) {
+                return true;
+            }
+        }
+        for (Map.Entry<String, Long> e : segundosPorArtista.entrySet()) {
+            if (e.getValue() >= 60L && e.getKey() != null && !e.getKey().isBlank() && etLower.contains(e.getKey())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private InteraccionesUsuarioResumen resumirInteracciones(
@@ -1389,6 +1707,7 @@ public class CatalogoService {
         Map<String, Integer> likesPorArtista = new HashMap<>();
         Map<String, Integer> skipsPorArtista = new HashMap<>();
         Map<String, Instant> ultimoDislikePorArtista = new HashMap<>();
+        Map<String, Instant> ultimoSkipPorTrack = new HashMap<>();
         Set<String> votosUnicos = new HashSet<>();
 
         for (InteraccionEntity inter : interacciones) {
@@ -1423,6 +1742,13 @@ public class CatalogoService {
                 }
                 case SKIP -> {
                     vistosIds.add(inter.getTrackId());
+                    if (inter.getCreadoEn() != null) {
+                        ultimoSkipPorTrack.merge(
+                                inter.getTrackId(),
+                                inter.getCreadoEn(),
+                                (a, b) -> a.isAfter(b) ? a : b
+                        );
+                    }
                     if (claveArtista != null) {
                         skipsPorArtista.merge(claveArtista, 1, Integer::sum);
                     }
@@ -1440,7 +1766,8 @@ public class CatalogoService {
                 dislikesPorArtista,
                 likesPorArtista,
                 skipsPorArtista,
-                ultimoDislikePorArtista
+                ultimoDislikePorArtista,
+                ultimoSkipPorTrack
         );
     }
 
@@ -1511,7 +1838,8 @@ public class CatalogoService {
             Map<String, Integer> dislikesPorArtista,
             Map<String, Integer> likesPorArtista,
             Map<String, Integer> skipsPorArtista,
-            Map<String, Instant> ultimoDislikePorArtista
+            Map<String, Instant> ultimoDislikePorArtista,
+            Map<String, Instant> ultimoSkipPorTrack
     ) {}
 
     private Map<String, TrackEntity> mapearTracksPorId(List<TrackEntity> todos) {
@@ -1623,7 +1951,7 @@ public class CatalogoService {
         if ("YOUTUBE_OAUTH".equalsIgnoreCase(entity.getOrigen()) || et.equalsIgnoreCase("Tu cuenta de YouTube")) {
             return "De tus Me gusta de YouTube";
         }
-        if (et.startsWith("Gemini IA")) {
+        if (et.startsWith("Gemini IA") || et.startsWith("YouTube Mix")) {
             return et;
         }
         if (et.startsWith("Más de ") || et.startsWith("Porque escuchás ") || et.startsWith("Similar a ") || et.startsWith("Basado en ")) {

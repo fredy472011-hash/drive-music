@@ -177,17 +177,18 @@ public class GeminiCuratorService {
                         + limpiarComillas(evitarTexto) + ".";
 
         String prompt = """
-                Actuá como DJ y curador musical experto de una radio personalizada.
+                Actuá como DJ y curador musical experto en coherencia acústica y semántica, complementando el Automix de YouTube Music.
                 El usuario está escuchando AHORA: "%s" de "%s" (estilo: %s).
                 Artistas favoritos: %s.
                 Sus últimos Me gusta reales (su ADN musical exacto): %s.%s
 
-                Sugerí exactamente 10 canciones OFICIALES DE ESTUDIO reales que le van a encantar y mantengan la vibra de lo que está escuchando + sus últimos Me gusta:
+                Sugerí exactamente 10 canciones OFICIALES DE ESTUDIO reales que le van a encantar y mantengan la vibra exacta de lo que está escuchando + sus últimos Me gusta:
+                - COHERENCIA ACÚSTICA OBLIGATORIA: mantené el mismo tempo/BPM aproximado, época, nivel de energía, instrumentación (sintetizadores, bajos, percusión) y tipo de voz que "%s" de "%s". Evitá saltos bruscos de clima o velocidad (ej. no mezcles baladas R&B lentas si suena Synth-Pop/Dance-Pop rápido, ni temas acústicos tranquilos si suena Phonk/EDM pesado).
                 - TODAS las 10 canciones DEBEN pertenecer estrictamente al género/estilo actual (%s). No mezcles canciones de otros géneros aunque figuren en sus Me gusta históricos.
-                - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s").
-                - Incluí 8 éxitos icónicos o joyas modernas muy afines en ritmo, energía, bajos/sintetizadores y onda (no sugieras canciones lentas viejas ni bandas sonoras infantiles ni idiomas aleatorios).
+                - Incluí 2 otros éxitos famosos de "%s" (distintos de "%s") que compartan esa misma energía.
+                - Incluí 8 éxitos icónicos o joyas afines en ritmo, textura sonora y onda (no sugieras bandas sonoras infantiles ni idiomas aleatorios).
                 - Cada artista distinto (excepto los 2 de "%s").
-                - Prohibido: temas en vivo ("live", "on stage"), navideños, compilados de 1 hora, karaoke o covers.
+                - Prohibido: temas en vivo ("live", "on stage"), navideños, compilados de 1 hora, karaoke, covers, instrumentales o versiones slowed/sped up.
                 - Prohibido repetir exactamente cualquiera de las canciones de su lista de últimos Me gusta.%s
                 Respondé ÚNICAMENTE un arreglo JSON válido con este formato exacto:
                 [{"artista":"Nombre","cancion":"Título","motivo":"Razón corta en español (máx 34 caracteres)"}]
@@ -198,6 +199,8 @@ public class GeminiCuratorService {
                 limpiarComillas(favs),
                 limpiarComillas(cancionesFavTexto),
                 lineaTopEscuchadas,
+                limpiarComillas(tituloBase),
+                limpiarComillas(artistaBase),
                 estiloDesc,
                 limpiarComillas(artistaBase),
                 limpiarComillas(tituloBase),
