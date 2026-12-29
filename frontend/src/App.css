@@ -2921,3 +2921,280 @@ select {
     font-size: 0.74rem;
   }
 }
+
+/* AUTH: LOGIN / REGISTRO (INSPIRADO EN INFINIXTEC + NIGHT DRIVE) */
+.auth-loading-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 24%, rgba(99, 102, 241, 0.16), transparent 55%),
+    var(--bg-black);
+  padding: 24px;
+}
+
+.infinix-auth-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background:
+    radial-gradient(circle at 20% 10%, rgba(34, 211, 238, 0.14), transparent 45%),
+    radial-gradient(circle at 80% 90%, rgba(192, 132, 252, 0.14), transparent 48%),
+    var(--bg-black);
+}
+
+.infinix-auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: rgba(14, 18, 35, 0.92);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 28px 26px 24px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6), 0 0 32px rgba(99, 102, 241, 0.14);
+}
+
+.infinix-auth-card--wide {
+  max-width: 540px;
+}
+
+.infinix-auth-head {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.infinix-auth-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  display: block;
+  margin: 0 auto 12px;
+  object-fit: cover;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 22px rgba(99, 102, 241, 0.35);
+}
+
+.infinix-auth-head h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.48rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.infinix-auth-sub {
+  margin: 6px 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.infinix-auth-ok,
+.infinix-auth-error {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  margin-bottom: 14px;
+  line-height: 1.4;
+}
+
+.infinix-auth-ok {
+  background: rgba(29, 185, 84, 0.14);
+  border: 1px solid rgba(29, 185, 84, 0.45);
+  color: #bbf7d0;
+}
+
+.infinix-auth-error {
+  background: rgba(251, 113, 133, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.44);
+  color: #fecaca;
+}
+
+.infinix-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+
+.infinix-field label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.infinix-opt {
+  font-weight: 400;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.infinix-field input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  color: var(--text);
+  font-size: 0.9rem;
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease);
+}
+
+.infinix-field input:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  background: var(--bg-card-solid);
+}
+
+.infinix-pass-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.infinix-pass-wrap input {
+  padding-right: 68px;
+}
+
+.infinix-pass-toggle {
+  position: absolute;
+  right: 8px;
+  border: 0;
+  background: rgba(129, 140, 248, 0.14);
+  color: var(--accent-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.infinix-pass-toggle:hover {
+  background: rgba(99, 102, 241, 0.3);
+  color: #ffffff;
+}
+
+.infinix-reg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+
+.infinix-reg-full {
+  grid-column: 1 / -1;
+}
+
+.infinix-auth-submit {
+  width: 100%;
+  margin-top: 4px;
+  padding: 11px 18px;
+  font-size: 0.92rem;
+}
+
+.infinix-auth-oauth {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(18, 22, 41, 0.8);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+
+.infinix-auth-oauth:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border-strong);
+}
+
+.infinix-auth-bottom {
+  margin: 16px 0 0;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.infinix-auth-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent-cyan);
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.infinix-auth-link:hover {
+  color: #ffffff;
+}
+
+.infinix-auth-credit {
+  margin: 16px 0 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+  text-align: center;
+  opacity: 0.85;
+}
+
+.mobile-user-bar {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .infinix-reg-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .infinix-auth-card {
+    padding: 22px 18px 20px;
+  }
+}
+
+@media (max-width: 900px) {
+  .mobile-user-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    min-width: 0;
+    max-width: 48%;
+    padding: 4px 8px 4px 10px;
+    border-radius: 999px;
+    background: rgba(18, 22, 41, 0.9);
+    border: 1px solid var(--border);
+  }
+
+  .mobile-user-name {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .mobile-logout-btn {
+    flex-shrink: 0;
+    border: 0;
+    background: rgba(251, 113, 133, 0.16);
+    color: #fecaca;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+}

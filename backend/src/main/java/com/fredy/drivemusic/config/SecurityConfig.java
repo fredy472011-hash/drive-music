@@ -48,10 +48,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/**", "/oauth2/**", "/login/**", "/error").permitAll()
                         .anyRequest().permitAll()
                 )
-                .logout(logout -> logout
-                        .logoutUrl("/api/auth/logout")
-                        .logoutSuccessHandler((req, res, auth) -> res.setStatus(204))
-                );
+                // El cierre de sesión de /api/auth/logout lo maneja AuthController con CORS completo
+                .logout(logout -> logout.disable());
 
         if (clients.getIfAvailable() != null) {
             http.oauth2Login(oauth -> oauth

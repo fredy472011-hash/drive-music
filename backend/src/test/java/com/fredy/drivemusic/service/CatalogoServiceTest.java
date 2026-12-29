@@ -1,11 +1,14 @@
 package com.fredy.drivemusic.service;
 
 import com.fredy.drivemusic.entity.TrackEntity;
+import com.fredy.drivemusic.entity.UsuarioEntity;
 import com.fredy.drivemusic.model.Categoria;
 import com.fredy.drivemusic.model.EstadoRecomendacion;
+import com.fredy.drivemusic.model.RegistroRequest;
 import com.fredy.drivemusic.model.TrackEscuchadaDto;
 import com.fredy.drivemusic.model.VotoRequest.TipoVoto;
 import com.fredy.drivemusic.repository.TrackRepository;
+import com.fredy.drivemusic.repository.UsuarioRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -37,6 +40,12 @@ class CatalogoServiceTest {
 
     @Autowired
     private YouTubeDiscoveryService discoveryService;
+
+    @Autowired
+    private AuthService authService;
+
+    @Autowired
+    private UsuarioRepository usuarioRepository;
 
     @Test
     void likeSubeAfinidadDeSubgeneroYMantieneCancionActual() {
@@ -509,5 +518,70 @@ class CatalogoServiceTest {
                 Categoria.PHONK_HOUSE,
                 discoveryService.detectarCategoria("XZEEZ", "Ploua - XZEEZ Remix", Categoria.POP)
         );
+    }
+
+    @Test
+    void loginFcaneteConContrasenhaEncriptadaBCryptFuncionaYRechazaIncorrecta() {
+        UsuarioEntity fcanete = usuarioRepository.findByUsuarioIgnoreCase("fcanete").orElse(null);
+        assertNotNull(fcanete);
+        assertTrue(fcanete.getContrasenha().startsWith("$2a$"));
+        assertNotEquals("admin123", fcanete.getContrasenha());
+
+        UsuarioEntity autenticado = authService.autenticar("fcanete", "admin123");
+        assertEquals("fcanete", autenticado.getUsuario());
+        assertEquals("ADMIN", autenticado.getRol());
+
+        String token = authService.generarToken(autenticado);
+        var validado = authService.validarToken("Bearer " + token);
+        assertTrue(validado.isPresent());
+        assertEquals("fcanete", validado.get().getUsuario());
+
+        IllegalArgumentException error = assertThrows(
+                IllegalArgumentException.class,
+                () -> authService.autenticar("fcanete", "clave-incorrecta")
+        );
+        assertEquals("Los datos no son correctos.", error.getMessage());
+    }
+
+    @Test
+    void registroNuevoUsuarioEncriptaClaveYAislaRecomendacionesDeFcanete() {
+        UsuarioEntity maria = authService.registrar(new RegistroRequest(
+                "María López",
+                "maria26",
+                "maria26@example.com",
+                "clave123",
+                "clave123"
+        ));
+        assertEquals("maria26", maria.getUsuario());
+        assertTrue(maria.getContrasenha().startsWith("$2a$"));
+        assertNotEquals("clave123", maria.getContrasenha());
+
+        trackRepository.save(new TrackEntity(
+                "pop-iso-1",
+                "pi000000001",
+                "Dua Lipa - Houdini",
+                "Dua Lipa",
+                "DuaLipaVEVO",
+                Categoria.POP,
+                "Pop",
+                15,
+                "YOUTUBE_API"
+        ));
+
+        service.registrarVoto("fcanete", "pop-iso-1", TipoVoto.LIKE, null, "pop-iso-1");
+        service.registrarVoto("maria26", "p6", TipoVoto.LIKE, null, "p6");
+
+        EstadoRecomendacion estadoFcanete = service.obtenerEstado("fcanete", null, null);
+        EstadoRecomendacion estadoMaria = service.obtenerEstado("maria26", null, null);
+
+        assertEquals(2, estadoFcanete.afinidad().get(Categoria.POP));
+        assertEquals(0, estadoFcanete.afinidad().get(Categoria.DARK_PHONK));
+        assertTrue(estadoFcanete.favoritos().stream().anyMatch(t -> t.id().equals("pop-iso-1")));
+        assertFalse(estadoFcanete.favoritos().stream().anyMatch(t -> t.id().equals("p6")));
+
+        assertEquals(2, estadoMaria.afinidad().get(Categoria.DARK_PHONK));
+        assertEquals(0, estadoMaria.afinidad().get(Categoria.POP));
+        assertTrue(estadoMaria.favoritos().stream().anyMatch(t -> t.id().equals("p6")));
+        assertFalse(estadoMaria.favoritos().stream().anyMatch(t -> t.id().equals("pop-iso-1")));
     }
 }

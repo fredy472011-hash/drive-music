@@ -6,6 +6,7 @@ import {
   descubrirVideos,
   obtenerAuthStatus,
   obtenerEstado,
+  obtenerTokenAuth,
   registrarEscucha,
   sincronizarLikesYoutube,
   votarTrack,
@@ -13,6 +14,7 @@ import {
 import AddTrackForm from './components/AddTrackForm';
 import BrandLogo from './components/BrandLogo';
 import CategoryFilter from './components/CategoryFilter';
+import LoginView from './components/LoginView';
 import PlayerBar from './components/PlayerBar';
 import TasteProfile from './components/TasteProfile';
 import TopListenedView from './components/TopListenedView';
@@ -42,8 +44,6 @@ const MODOS_ANIMO = [
   },
 ];
 
-const CACHE_ESTADO_KEY = 'drivemusic_estado_v1';
-
 const ESTADO_VACIO = {
   actual: null,
   cola: [],
@@ -57,10 +57,16 @@ const ESTADO_VACIO = {
   topEscuchadas: [],
 };
 
-function leerEstadoCache() {
+function claveCacheUsuario(usuarioId) {
+  return usuarioId ? `drivemusic_estado_v2_${usuarioId}` : null;
+}
+
+function leerEstadoCache(usuarioId) {
+  const key = claveCacheUsuario(usuarioId);
+  if (!key) return null;
   try {
-    const raw = window.localStorage.getItem(CACHE_ESTADO_KEY);
-    if (!raw) return ESTADO_VACIO;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && parsed.actual && Array.isArray(parsed.cola)) {
       return { ...ESTADO_VACIO, ...parsed };
@@ -68,7 +74,7 @@ function leerEstadoCache() {
   } catch {
     // Ignorar si localStorage no está disponible o el JSON expiró
   }
-  return ESTADO_VACIO;
+  return null;
 }
 
 function formatearTiempo(seg) {
@@ -112,13 +118,16 @@ export default function App() {
   const [categoriaFav, setCategoriaFav] = useState('');
   const [modoAnimo, setModoAnimo] = useState('');
   const [soloFavoritos, setSoloFavoritos] = useState(false);
-  const [estado, setEstado] = useState(leerEstadoCache);
+  const [estado, setEstado] = useState(ESTADO_VACIO);
   const [auth, setAuth] = useState({
     autenticado: false,
     oauthHabilitado: false,
+    usuarioId: '',
     nombre: '',
     avatarUrl: '',
   });
+  const [verificandoSesion, setVerificandoSesion] = useState(true);
+  const [mensajeAuth, setMensajeAuth] = useState('');
   const [cargando, setCargando] = useState(true);
   const [procesandoVoto, setProcesandoVoto] = useState(false);
   const [descubriendo, setDescubriendo] = useState(false);
@@ -160,10 +169,13 @@ export default function App() {
   }, [estado.actual]);
 
   useEffect(() => {
+    if (!auth.autenticado) return;
+    const key = claveCacheUsuario(auth.usuarioId);
+    if (!key) return;
     if (!estado?.actual || !Array.isArray(estado?.cola) || estado.cola.length === 0) return;
     try {
       window.localStorage.setItem(
-        CACHE_ESTADO_KEY,
+        key,
         JSON.stringify({
           actual: estado.actual,
           cola: estado.cola.slice(0, 24),
@@ -180,7 +192,7 @@ export default function App() {
     } catch {
       // Ignorar cuota de localStorage
     }
-  }, [estado]);
+  }, [estado, auth.autenticado, auth.usuarioId]);
 
   useEffect(() => {
     if (!aviso) return undefined;
@@ -188,21 +200,13 @@ export default function App() {
     return () => clearTimeout(t);
   }, [aviso]);
 
-  const cargarInicial = useCallback(async () => {
+  const cargarDatosUsuarioAutenticado = useCallback(async (idPrevioInicial = null) => {
     const seq = seleccionSeqRef.current;
     setCargando(true);
     setError('');
     try {
-      const idPrevio = estadoActualRef.current?.id || null;
-      const [estadoData, authData] = await Promise.all([
-        obtenerEstado('', idPrevio),
-        obtenerAuthStatus().catch(() => ({
-          autenticado: false,
-          oauthHabilitado: false,
-          nombre: '',
-          avatarUrl: '',
-        })),
-      ]);
+      const idPrevio = idPrevioInicial ?? estadoActualRef.current?.id ?? null;
+      const estadoData = await obtenerEstado('', idPrevio);
       setEstado((prev) => {
         if (seleccionSeqRef.current !== seq) {
           return mezclarMetadataSinPisarActual(prev, estadoData);
@@ -212,7 +216,6 @@ export default function App() {
           actual: idPrevio && prev.actual?.id === idPrevio ? prev.actual : estadoData.actual,
         };
       });
-      setAuth(authData);
       if (
         seleccionSeqRef.current === seq &&
         estadoData?.actual?.id &&
@@ -263,6 +266,47 @@ export default function App() {
       setCargando(false);
     }
   }, []);
+
+  const cargarInicial = useCallback(async () => {
+    setVerificandoSesion(true);
+    const tieneToken = Boolean(obtenerTokenAuth());
+    try {
+      const authData = await obtenerAuthStatus();
+      if (authData?.autenticado) {
+        setAuth(authData);
+        const cache = leerEstadoCache(authData.usuarioId);
+        if (cache) {
+          setEstado(cache);
+          estadoActualRef.current = cache.actual;
+        }
+        setVerificandoSesion(false);
+        await cargarDatosUsuarioAutenticado(cache?.actual?.id || null);
+      } else {
+        setAuth({
+          autenticado: false,
+          oauthHabilitado: Boolean(authData?.oauthHabilitado),
+          usuarioId: '',
+          nombre: '',
+          avatarUrl: '',
+        });
+        setCargando(false);
+        setVerificandoSesion(false);
+      }
+    } catch {
+      if (tieneToken) {
+        setMensajeAuth('');
+      }
+      setAuth({
+        autenticado: false,
+        oauthHabilitado: false,
+        usuarioId: '',
+        nombre: '',
+        avatarUrl: '',
+      });
+      setCargando(false);
+      setVerificandoSesion(false);
+    }
+  }, [cargarDatosUsuarioAutenticado]);
 
   useEffect(() => {
     cargarInicial();
@@ -1036,9 +1080,65 @@ export default function App() {
     }
   }
 
+  async function manejarLoginExitoso(authData) {
+    setMensajeAuth('');
+    setError('');
+    setAviso('');
+    setVista('inicio');
+    setSoloFavoritos(false);
+    setCategoria('');
+    setCategoriaFav('');
+    setModoAnimo('');
+    setBusquedaActiva(null);
+    setConsulta('');
+    setHistorialIds([]);
+    setOffsetSiguiente(0);
+    setProgreso({ current: 0, duration: 0 });
+    setTemasSesion(1);
+    ultimoContadoRef.current = null;
+    seleccionSeqRef.current += 1;
+
+    setAuth(authData);
+    const cache = leerEstadoCache(authData?.usuarioId);
+    if (cache) {
+      setEstado(cache);
+      estadoActualRef.current = cache.actual;
+    } else {
+      setEstado(ESTADO_VACIO);
+      estadoActualRef.current = null;
+    }
+    await cargarDatosUsuarioAutenticado(cache?.actual?.id || null);
+  }
+
   async function manejarLogout() {
+    if (reproduciendo || escuchaAccRef.current.segundos >= 1) {
+      enviarEscuchaPendiente(false);
+    }
+    setReproduciendo(false);
+    setAutoPlay(false);
+    setBuffering(false);
+    setReproductorExpandido(false);
+    setProgreso({ current: 0, duration: 0 });
     await cerrarSesion();
-    await cargarInicial();
+    escuchaAccRef.current = { trackId: null, segundos: 0 };
+    ultimoContadoRef.current = null;
+    estadoActualRef.current = null;
+    seleccionSeqRef.current += 1;
+    setEstado(ESTADO_VACIO);
+    setHistorialIds([]);
+    setBusquedaActiva(null);
+    setConsulta('');
+    setSoloFavoritos(false);
+    setAviso('');
+    setError('');
+    setMensajeAuth('Cerraste la sesión.');
+    setAuth((prev) => ({
+      ...prev,
+      autenticado: false,
+      usuarioId: '',
+      nombre: '',
+      avatarUrl: '',
+    }));
   }
 
   async function manejarSincronizarYoutube() {
@@ -1104,6 +1204,7 @@ export default function App() {
 
   useEffect(() => {
     function manejarTeclado(e) {
+      if (!auth.autenticado) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = e.target?.tagName;
       const editandoTexto =
@@ -1167,6 +1268,7 @@ export default function App() {
     window.addEventListener('keydown', manejarTeclado);
     return () => window.removeEventListener('keydown', manejarTeclado);
   }, [
+    auth.autenticado,
     actual,
     duracionMax,
     progreso.current,
@@ -1215,6 +1317,33 @@ export default function App() {
     : '';
 
   const actividadRed = cargando || descubriendo || procesandoVoto || buffering;
+  const esSesionGoogle =
+    Boolean(auth.usuarioId?.startsWith('google:')) ||
+    Boolean(auth.avatarUrl) ||
+    Boolean(auth.oauthConectado);
+  const etiquetaUsuario = auth.usuarioId?.startsWith('google:')
+    ? auth.nombre || auth.usuarioId
+    : auth.usuarioId || auth.nombre;
+
+  if (verificandoSesion) {
+    return (
+      <div className="auth-loading-screen">
+        <div className="yt-top-loader yt-top-loader--active" aria-hidden="true" />
+        <BrandLogo className="infinix-auth-logo" />
+      </div>
+    );
+  }
+
+  if (!auth.autenticado) {
+    return (
+      <LoginView
+        onLoginExitoso={manejarLoginExitoso}
+        mensajeInicial={mensajeAuth}
+        oauthHabilitado={auth.oauthHabilitado}
+        apiBase={API_BASE}
+      />
+    );
+  }
 
   return (
     <div className={`spotify-shell ${reproductorExpandido ? 'spotify-shell--player-expanded' : ''}`}>
@@ -1228,6 +1357,14 @@ export default function App() {
           <div>
             <h1>Drive Music</h1>
             <span className="brand-sub">Tu radio inteligente</span>
+          </div>
+          <div className="mobile-user-bar">
+            <span className="mobile-user-name" title={etiquetaUsuario}>
+              {etiquetaUsuario}
+            </span>
+            <button type="button" className="mobile-logout-btn" onClick={manejarLogout}>
+              Salir
+            </button>
           </div>
         </div>
 
@@ -1425,36 +1562,28 @@ export default function App() {
               )}
             </form>
 
-            {auth.autenticado || auth.oauthHabilitado ? (
-              <div className="topbar-right">
-                {auth.autenticado ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn-dark btn-sync-yt"
-                      disabled={descubriendo}
-                      onClick={manejarSincronizarYoutube}
-                      title="Importar canciones con Me gusta de tu cuenta de YouTube"
-                    >
-                      ↻ Mis Me gusta YT
-                    </button>
-                    <div className="user-pill">
-                      {auth.avatarUrl ? (
-                        <img src={auth.avatarUrl} alt="" className="user-avatar" />
-                      ) : null}
-                      <span>{auth.nombre}</span>
-                      <button type="button" className="btn-ghost" onClick={manejarLogout}>
-                        Salir
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <a className="btn-oauth" href={`${API_BASE}/oauth2/authorization/google`}>
-                    Conectar YouTube
-                  </a>
-                )}
+            <div className="topbar-right">
+              {esSesionGoogle ? (
+                <button
+                  type="button"
+                  className="btn-dark btn-sync-yt"
+                  disabled={descubriendo}
+                  onClick={manejarSincronizarYoutube}
+                  title="Importar canciones con Me gusta de tu cuenta de YouTube"
+                >
+                  ↻ Mis Me gusta YT
+                </button>
+              ) : null}
+              <div className="user-pill">
+                {auth.avatarUrl ? (
+                  <img src={auth.avatarUrl} alt="" className="user-avatar" />
+                ) : null}
+                <span>Hola, {etiquetaUsuario}</span>
+                <button type="button" className="btn-ghost" onClick={manejarLogout}>
+                  Salir
+                </button>
               </div>
-            ) : null}
+            </div>
           </header>
 
           {mostrarAgregar ? (
